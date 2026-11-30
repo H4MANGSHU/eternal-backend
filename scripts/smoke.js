@@ -1,0 +1,130 @@
+'use strict';
+/**
+ * npm test — fast unit & contract smoke tests for EternalHouse backend (no DB/SMTP side-effects):
+ * verifies dynamic HTML email templates (welcome, order placed, order status, alerts), tracking builder,
+ * server-authoritative cart pricing/discounts, PDF receipt builder, schema index ordering, and prod config rules.
+ */
+const fs = require('fs');
+const path = require('path');
+const { spawnSync } = require('child_process');
+
+let pass = 0; let fail = 0;
+const ok = (name, cond, extra) => {
+  if (cond) { pass++; console.log('  ✓', name, extra ? `(${extra})` : ''); }
+  else { fail++; console.log('  ✗', name, extra ? `— ${extra}` : ''); }
+};
+
+const tracking = require('../src/services/tracking');
+const { welcomeHtml, orderReceiptHtml, orderStatusHtml, alertHtml } = require('../src/templates/emailTemplates');
+const cart = require('../src/services/cart');
+const pdfReceipt = require('../src/services/pdfReceipt');
+
+// 1. Dynamic HTML Welcome Email
+const wHtml = welcomeHtml(
+  { name: 'Himangshu Goswami', email: 'himangshugoswami112@gmail.com', created_at: '2026-11-30T10:00:00Z' },
+  { storeUrl: 'https://store.eternalhouse.example' }
+);
+ok('welcome email is complete HTML document', /^<!DOCTYPE html>/i.test(wHtml) && /<\/html>$/i.test(wHtml));
+ok('welcome email injects dynamic username, email & store links',
+  /Himangshu Goswami/.test(wHtml)
+  && /Welcome to EternalHouse, Himangshu/.test(wHtml)
+  && /himangshugoswami112@gmail\.com/.test(wHtml)
+  && /https:\/\/store\.eternalhouse\.example\/shop/.test(wHtml));
+ok('welcome email escapes HTML injection characters',
+  !/<script>/.test(welcomeHtml({ name: '<script>alert(1)</script>', email: 'x@y.z' })));
+
+// 2. Dynamic HTML Order Placed Email + Tracking ID
+const sampleOrder = {
+  order_no: 'EH-261130-ABC123',
+  subtotal: 1299,
+  discount: 85,
+  flat_discount: 50,
+  coupon_discount: 35,
+  shipping: 0,
+  total: 1214,
+  coupon: 'SAVANA35',
+  payment_provider: 'razorpay',
+  provider_payment_id: 'pay_Q123456789',
+  created_at: '2026-11-30T10:00:00Z',
+  paid_at: '2026-11-30T10:02:00Z',
+  ship_to: { name: 'Himangshu Goswami', phone: '+919876543210', line1: '10 GS Road', city: 'Guwahati', state: 'Assam', pin: '781001' },
+};
+const trk = tracking.build(sampleOrder);
+ok('tracking builds deterministic AWB Track ID & Forward ID', /^AWB\d{11}$/.test(trk.shipmentId) && /^EH\d{10}$/.test(trk.forwardId));
+
+const oHtml = orderReceiptHtml(
+  sampleOrder,
+  [{ name: 'Nike Dunk Low Retro', brand: 'Nike', price_inr: 499, qty: 1 }, { name: 'New Balance 530', brand: 'New Balance', price_inr: 400, qty: 2 }],
+  { code: 'EH8Z9K2P', discount_rs: 40, discount_pct: 10 },
+  { user: { name: 'Himangshu Goswami', email: 'himangshugoswami112@gmail.com' }, tracking: trk, storeUrl: 'https://store.eternalhouse.example' }
+);
+ok('order placed email is complete HTML document', /^<!DOCTYPE html>/i.test(oHtml) && /<\/html>$/i.test(oHtml));
+ok('order placed email includes dynamic username, order no, track ID, forward ID & partner',
+  /Himangshu/.test(oHtml)
+  && /EH-261130-ABC123/.test(oHtml)
+  && oHtml.includes(trk.shipmentId)
+  && oHtml.includes(trk.forwardId)
+  && oHtml.includes(trk.partner)
+  && /10 GS Road, Guwahati, Assam, 781001/.test(oHtml)
+  && /EH8Z9K2P/.test(oHtml)
+  && /Nike Dunk Low Retro/.test(oHtml)
+  && /https:\/\/store\.eternalhouse\.example\/orders\/EH-261130-ABC123\/receipt\.pdf/.test(oHtml));
+
+// 3. Dynamic HTML Status Alert Email & SMTP Alert Email
+const sHtml = orderStatusHtml({
+  order: sampleOrder,
+  user: { name: 'Himangshu Goswami', email: 'himangshugoswami112@gmail.com' },
+  tracking: trk,
+  status: 'shipped',
+  storeUrl: 'https://store.eternalhouse.example',
+});
+ok('order status update email is dynamic HTML with track ID', /^<!DOCTYPE html>/i.test(sHtml) && sHtml.includes(trk.shipmentId) && /Dispatched &amp; In Transit/.test(sHtml));
+ok('alert template renders complete HTML', /^<!DOCTYPE html>/i.test(alertHtml('Test', 'Hello world')));
+
+// 4. Server-authoritative cart pricing & PDF receipt
+const totals = cart.totals([{ price: 600, qty: 2 }], { code: 'EH8Z9K2P', discount_rs: 40, discount_pct: 10 });
+ok('cart totals apply flat ₹50 + earned coupon + free shipping', totals.subtotal === 1200 && totals.flatDiscount === 50 && totals.couponDiscount === 40 && totals.shipping === 0 && totals.total === 1110);
+const pdfBuf = pdfReceipt.build({ order: sampleOrder, items: [{ name: 'Nike Dunk Low Retro', brand: 'Nike', price_inr: 499, qty: 1 }], user: { name: 'Himangshu', email: 'himangshugoswami112@gmail.com' } });
+ok('PDF receipt generator builds valid PDF header/EOF', Buffer.isBuffer(pdfBuf) && pdfBuf.toString('latin1').startsWith('%PDF-1.4') && pdfBuf.toString('latin1').includes('%%EOF'));
+
+// 5. Fresh-DB deployment readiness checks (schema ordering & production env guard)
+const schema = fs.readFileSync(path.join(__dirname, '..', 'db', 'schema.sql'), 'utf8');
+const oiTablePos = schema.indexOf('CREATE TABLE IF NOT EXISTS order_items');
+const oiIdxPos = schema.indexOf('CREATE INDEX IF NOT EXISTS order_items_order_idx');
+const ucTablePos = schema.indexOf('CREATE TABLE IF NOT EXISTS user_coupons');
+const ucIdxPos = schema.indexOf('CREATE INDEX IF NOT EXISTS user_coupons_order_idx');
+ok('schema.sql creates order_items & user_coupons BEFORE their indexes', oiTablePos > 0 && oiIdxPos > oiTablePos && ucTablePos > 0 && ucIdxPos > ucTablePos);
+ok('schema.sql configures ON DELETE SET NULL on order_items.product_id', /REFERENCES products\(id\) ON DELETE SET NULL/.test(schema));
+
+// Verify NODE_ENV=production rejects unsafe missing secrets and accepts complete prod env
+const badProd = spawnSync(process.execPath, ['-e', "require('./src/config/env')"], {
+  cwd: path.join(__dirname, '..'),
+  env: { ...process.env, NODE_ENV: 'production', ALLOWED_HOSTS: '', SESSION_SECRET: 'short', UI_ORIGIN: 'http://insecure.example' },
+  encoding: 'utf8',
+});
+ok('production config fails fast when HTTPS/ALLOWED_HOSTS/secrets missing', badProd.status !== 0 && /FATAL config errors/.test(badProd.stderr));
+
+const goodProd = spawnSync(process.execPath, ['-e', "const c=require('./src/config/env'); console.log(JSON.stringify({isProd:c.isProd,devLogin:c.devLogin,pay:c.paymentMode}))"], {
+  cwd: path.join(__dirname, '..'),
+  env: {
+    ...process.env,
+    NODE_ENV: 'production',
+    ALLOWED_HOSTS: 'api.example.com',
+    UI_ORIGIN: 'https://store.example.com',
+    DASHBOARD_ORIGIN: 'https://admin.example.com',
+    SESSION_SECRET: 'a'.repeat(40),
+    GOOGLE_CLIENT_ID: '12345.apps.googleusercontent.com',
+    GOOGLE_CLIENT_SECRET: 'GOCSPX-' + 'realprodsecret123',
+    RAZORPAY_KEY_ID: 'rzp_live_' + '12345678',
+    RAZORPAY_KEY_SECRET: 'rzpsecret12345',
+    DATABASE_URL: 'postgres://u:p@db.example.com:5432/app',
+    DEV_LOGIN: '1',
+  },
+  encoding: 'utf8',
+});
+let parsedProd = {};
+try { parsedProd = JSON.parse((goodProd.stdout || '').trim()); } catch (_) {}
+ok('production config boots cleanly with valid HTTPS/prod secrets and disables DEV_LOGIN', goodProd.status === 0 && parsedProd.isProd === true && parsedProd.devLogin === false && parsedProd.pay === 'razorpay', goodProd.stderr);
+
+console.log(`\n${pass} passed, ${fail} failed`);
+process.exit(fail ? 1 : 0);

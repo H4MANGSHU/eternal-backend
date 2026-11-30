@@ -1,0 +1,42 @@
+{
+  "name": "eternalhouse-backend",
+  "version": "1.0.0",
+  "private": true,
+  "description": "EternalHouse \u2014 JSON API (PostgreSQL, Valkey, Stripe, Google OAuth)",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "test": "node scripts/smoke.js",
+    "seed": "node scripts/seed.js",
+    "verify": "node scripts/verify.js",
+    "test:mail": "node scripts/test-mail.js",
+    "test:stripe": "node scripts/test-stripe.js",
+    "check:cloud": "node scripts/check-cloud.js",
+    "check:db": "node scripts/check-db.js",
+    "admin:hash": "node scripts/admin-hash.js",
+    "migrate": "node scripts/migrate.js"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "dependencies": {
+    "@aws-sdk/client-s3": "^3.1178.0",
+    "@aws-sdk/rds-signer": "^3.1178.0",
+    "@valkey/valkey-glide": "^2.6.0",
+    "compression": "^1.8.2",
+    "dotenv": "^16.4.5",
+    "ejs": "^3.1.10",
+    "express": "^4.21.1",
+    "express-rate-limit": "^7.4.1",
+    "express-session": "^1.18.1",
+    "helmet": "^8.0.0",
+    "ioredis": "^5.4.1",
+    "nodemailer": "^10.5.0",
+    "openid-client": "^5.7.1",
+    "pg": "^8.13.1",
+    "stripe": "^23.2.0"
+  },
+  "optionalDependencies": {
+    "@valkey/valkey-glide-win32-x64-msvc": "^2.6.0-rc1"
+  }
+}

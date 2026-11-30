@@ -1,0 +1,105 @@
+'use strict';
+require('dotenv').config();
+const cfg = require('../src/config/env');
+const mail = require('../src/services/mail');
+const tracking = require('../src/services/tracking');
+const { query, pool } = require('../src/db/pool');
+
+async function sendAndLog({ to, subject, html, kind }) {
+  const { rows } = await query(
+    'INSERT INTO email_outbox (to_email, subject, body, kind) VALUES ($1,$2,$3,$4) RETURNING id',
+    [to, subject, html, kind]
+  );
+  const oid = rows[0].id;
+  try {
+    const mid = await mail.smtpSend(to, subject, html);
+    await query("UPDATE email_outbox SET status='sent', sent_at=now(), error=$2 WHERE id=$1", [
+      oid, mid ? 'smtp:' + String(mid).slice(0, 120) : null,
+    ]);
+    console.log(`[test-mail] SENT OK (${kind}) -> id=${oid} to=${to} messageId=${mid}`);
+    return { ok: true, id: oid, messageId: mid };
+  } catch (e) {
+    await query("UPDATE email_outbox SET status='failed', error=$2 WHERE id=$1", [
+      oid, String(e.message || 'SMTP send failed').slice(0, 300),
+    ]).catch(() => {});
+    throw e;
+  }
+}
+
+(async () => {
+  const to = (process.argv[2] || 'eternalhouse66@gmail.com').trim();
+  const nameArg = (process.argv[3] || '').trim();
+  console.log('[test-mail] Host:', cfg.mail.smtp.host, 'Port:', cfg.mail.smtp.port, 'User:', cfg.mail.smtp.user, 'From:', cfg.mail.from);
+  const v = await mail.verifySmtp();
+  if (!v.ok) {
+    console.error('[test-mail] SMTP verify FAILED:', v.error);
+    if (/525|Unauthorized IP/i.test(v.error)) {
+      console.error('[test-mail] Action needed: authorize this server outbound IP in Brevo -> Security -> Authorised IPs (or disable IP restriction).');
+    }
+    await pool.end();
+    process.exit(1);
+  }
+
+  // Pull real user profile from DB if present so test showcases live dynamic fields
+  const uRes = await query('SELECT id, email, name, created_at FROM users WHERE lower(email)=lower($1) LIMIT 1', [to]);
+  const userRow = uRes.rows[0] || { email: to, name: nameArg || to.split('@')[0], created_at: new Date() };
+  if (nameArg) userRow.name = nameArg;
+
+  const welcomeHtml = mail.templates.welcome(userRow, { storeUrl: cfg.uiOrigin });
+  const first = (userRow.name && !userRow.name.includes('@')) ? userRow.name.split(/\s+/)[0] : '';
+  await sendAndLog({
+    to,
+    subject: first ? `Welcome to EternalHouse, ${first}` : 'Welcome to EternalHouse',
+    html: welcomeHtml,
+    kind: 'registration',
+  });
+
+  // Build realistic dynamic Order Placed payload (real product from DB if available)
+  const pRes = await query("SELECT id, name, brand, price_inr FROM products WHERE active ORDER BY rank LIMIT 2");
+  const items = pRes.rows.length
+    ? pRes.rows.map((p, idx) => ({ name: p.name, brand: p.brand, price_inr: p.price_inr, qty: idx === 0 ? 1 : 2 }))
+    : [{ name: 'Nike Dunk Low Retro', brand: 'Nike', price_inr: 499, qty: 1 }];
+  const subtotal = items.reduce((s, it) => s + Number(it.price_inr) * it.qty, 0);
+  const flatDiscount = 50;
+  const couponDiscount = 35;
+  const shipping = (subtotal - flatDiscount - couponDiscount) >= 999 ? 0 : 99;
+  const total = subtotal - flatDiscount - couponDiscount + shipping;
+  const sampleOrder = {
+    order_no: 'EH-' + new Date().toISOString().slice(2, 10).replace(/-/g, '') + '-TEST01',
+    subtotal,
+    discount: flatDiscount + couponDiscount,
+    flat_discount: flatDiscount,
+    coupon_discount: couponDiscount,
+    shipping,
+    total,
+    coupon: 'SAVANA35',
+    payment_provider: cfg.paymentMode || 'razorpay',
+    provider_payment_id: 'pay_test_liveverify01',
+    created_at: new Date(),
+    paid_at: new Date(),
+    ship_to: {
+      name: userRow.name || 'Valued Customer',
+      phone: '+91 98765 43210',
+      line1: 'GS Road, Zoo Tiniali',
+      city: 'Guwahati',
+      state: 'Assam',
+      pin: '781001',
+    },
+  };
+  const trk = tracking.build(sampleOrder);
+  const earnedCoupon = { code: 'EH9K4M2P', discount_rs: 45, discount_pct: 12 };
+  const orderHtml = mail.templates.orderReceipt(sampleOrder, items, earnedCoupon, {
+    user: userRow,
+    tracking: trk,
+    storeUrl: cfg.uiOrigin,
+  });
+
+  await sendAndLog({
+    to,
+    subject: `Order ${sampleOrder.order_no} Placed · Track ID ${trk.shipmentId}`,
+    html: orderHtml,
+    kind: 'order_receipt',
+  });
+
+  await pool.end();
+})();
