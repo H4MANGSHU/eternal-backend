@@ -64,7 +64,7 @@ const cfg = {
     dashboardRedirectUri: env.GOOGLE_DASHBOARD_REDIRECT_URI || '',
   },
   adminEmails: list(env.ADMIN_EMAILS),
-  admin: { username: (env.ADMIN_USERNAME || '').trim(), passwordHash: (env.ADMIN_PASSWORD_HASH || '').trim() },
+  admin: { username: (env.ADMIN_USERNAME || '').trim(), passwordHash: (env.ADMIN_PASSWORD_HASH || env.ADMIN_PASSWORD || '').trim() },
   devLogin: env.DEV_LOGIN === '1' && !isProd,
   usdInr: Number(env.USD_INR) || 84,
   razorpay: {
@@ -103,7 +103,7 @@ const cfg = {
 
 cfg.googleConfigured =
   !!cfg.google.clientId && !!cfg.google.clientSecret && !PLACEHOLDER.test(cfg.google.clientSecret) && cfg.google.clientSecret.length > 8;
-cfg.adminPasswordLogin = !!cfg.admin.username && cfg.admin.passwordHash.startsWith('scrypt$');
+cfg.adminPasswordLogin = !!cfg.admin.username && !!cfg.admin.passwordHash;
 cfg.razorpayConfigured = /^rzp_(test|live)_[A-Za-z0-9]{6,}$/.test(cfg.razorpay.keyId) && cfg.razorpay.keySecret.length >= 8;
 cfg.razorpayTestMode = cfg.razorpayConfigured && cfg.razorpay.keyId.includes('_test_');
 cfg.stripeConfigured = /^(sk|rk)_(test|live)_[A-Za-z0-9]{10,}$/.test(cfg.stripe.secretKey);

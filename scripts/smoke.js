@@ -135,5 +135,17 @@ ok('admin queries include product thumb / item_thumb for products, low stock & o
 ok('dashboard Google OAuth login is disabled in googleOAuth.js', /req\.query\.app === 'dashboard'/.test(oauthSrc) && /pw_only/.test(oauthSrc));
 ok('server.js falls back to S3 GetObject for /media/r/:key/:file', /GetObjectCommand/.test(serverSrc) && /\/media\/r\/:key\/:file/.test(serverSrc));
 
+const pwMod = require('../src/auth/password');
+const hPw = pwMod.hash('StrongPass123');
+ok('password.verify accepts both scrypt hashes and non-hashed numeric passwords',
+  pwMod.verify('StrongPass123', hPw) && !pwMod.verify('wrong', hPw)
+  && pwMod.verify('84729104', '84729104') && !pwMod.verify('84729105', '84729104'));
+const plainAdminCfg = spawnSync(process.execPath, ['-e', "const c=require('./src/config/env'); console.log(c.adminPasswordLogin)"], {
+  cwd: path.join(__dirname, '..'),
+  env: { ...process.env, ADMIN_USERNAME: 'adminuser', ADMIN_PASSWORD_HASH: '84729104' },
+  encoding: 'utf8',
+});
+ok('env enables adminPasswordLogin for non-hashed ADMIN_PASSWORD_HASH / ADMIN_PASSWORD', plainAdminCfg.status === 0 && /true/.test(plainAdminCfg.stdout));
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
