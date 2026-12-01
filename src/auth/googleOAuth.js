@@ -92,6 +92,7 @@ async function establishSession(req, user) {
 }
 
 router.get('/auth/google', (req, res, next) => {
+  if (req.query.app === 'dashboard') return res.redirect('/login?e=pw_only');
   const c = getClient();
   if (!c) return res.redirect('/login?e=not_configured');
   const state = generators.state();

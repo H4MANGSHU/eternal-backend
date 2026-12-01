@@ -70,13 +70,38 @@ app.get('/media/p/:id/:n.svg', async (req, res, next) => {
     sendSvg(res, svg);
   } catch (e) { next(e); }
 });
-// real CSV product photography (served cleanly as /media/r/<key>/<1..4>.jpg)
+// real CSV product photography (served cleanly as /media/r/<key>/<1..4>.jpg; falls back to S3 when not bundled on serverless)
 const realMediaDir = path.join(rootDir, 'data', 'real-media');
 app.use('/media/r', express.static(realMediaDir, {
   maxAge: '1h',
   index: false,
   setHeaders: (res) => res.set({ 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "default-src 'none'" }),
 }));
+let mediaS3Client = null;
+app.get('/media/r/:key/:file', async (req, res, next) => {
+  try {
+    const key = String(req.params.key || ''), file = String(req.params.file || '');
+    if (!/^[a-z0-9_-]{4,64}$/i.test(key) || !/^[1-9]\.(jpg|jpeg|png|webp)$/i.test(file) || !cfg.s3.bucket) return res.status(404).end();
+    if (!mediaS3Client) {
+      const { S3Client } = require('@aws-sdk/client-s3');
+      mediaS3Client = new S3Client({ region: cfg.s3.region });
+    }
+    const { GetObjectCommand } = require('@aws-sdk/client-s3');
+    const obj = await mediaS3Client.send(new GetObjectCommand({ Bucket: cfg.s3.bucket, Key: `media/r/${key}/${file}` }));
+    const ext = path.extname(file).toLowerCase();
+    const mime = ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg';
+    const bytes = await obj.Body.transformToByteArray();
+    res.set({
+      'Content-Type': obj.ContentType || mime,
+      'Cache-Control': 'public, max-age=31536000, immutable',
+      'X-Content-Type-Options': 'nosniff',
+      'Content-Security-Policy': "default-src 'none'",
+    }).send(Buffer.from(bytes));
+  } catch (e) {
+    if (e && (e.name === 'NoSuchKey' || (e.$metadata && e.$metadata.httpStatusCode === 404))) return res.status(404).end();
+    next(e);
+  }
+});
 const uploadCache = new Map();
 app.get('/media/u/:id', async (req, res, next) => {
   try {

@@ -8,7 +8,7 @@ const { page, needAdmin } = require('../lib/respond');
 const router = express.Router();
 router.use(needAdmin);
 
-const liveOnly = (alias = 'u') => (cfg.stripe.apiBase ? 'true' : `${alias}.email NOT LIKE '%@stripetest.local' AND ${alias}.email NOT LIKE '%.test' AND ${alias}.email NOT IN ('admin-verify@eternalhouse.local','bench@eternalhouse.local')`);
+const liveOnly = (alias = 'u') => (cfg.stripe.apiBase ? 'true' : `${alias}.email NOT LIKE '%@stripetest.local' AND ${alias}.email NOT LIKE '%.test' AND ${alias}.email NOT IN ('dev@eternalhouse.local','admin@eternalhouse.local','admin-verify@eternalhouse.local','bench@eternalhouse.local')`);
 
 router.get('/reports', page(async (req) => {
   const days = [7, 30, 90].includes(parseInt(req.query.days, 10)) ? parseInt(req.query.days, 10) : 30;
@@ -34,19 +34,22 @@ router.get('/reports', page(async (req) => {
             WHERE ${SOLD} AND ${cur} GROUP BY COALESCE(p.category, 'Archive') ORDER BY revenue DESC`, [days]),
     query(`SELECT COALESCE(NULLIF(o.ship_to->>'state',''),'Unknown') AS state, count(*)::int AS orders, sum(o.total)::int AS revenue
              FROM orders o WHERE ${SOLD} AND ${cur} GROUP BY 1 ORDER BY revenue DESC LIMIT 6`, [days]),
-    query('SELECT id, name, brand, stock FROM products WHERE active AND stock <= 5 ORDER BY (record_id LIKE \'ADM-%\') DESC, stock, rank LIMIT 8'),
+    query(`SELECT id, name, brand, stock,
+                  COALESCE((SELECT url FROM product_media m WHERE m.product_id=products.id AND m.kind='image' ORDER BY position LIMIT 1), '/media/p/' || id || '/1.svg') AS thumb
+             FROM products WHERE active AND stock <= 5 ORDER BY (record_id LIKE 'ADM-%') DESC, stock, rank LIMIT 8`),
     query(`SELECT d::date AS day, COALESCE(sum(o.total),0)::int AS revenue, count(o.id)::int AS orders
              FROM generate_series(current_date - ($1::int - 1), current_date, interval '1 day') d
              LEFT JOIN orders o ON o.created_at::date = d::date AND ${SOLD}
             GROUP BY d ORDER BY d`, [days]),
     query(`SELECT o.order_no, o.status, o.total, o.payment_provider, o.created_at, u.email,
-                  (SELECT oi.name FROM order_items oi WHERE oi.order_id=o.id LIMIT 1) AS item_name
+                  (SELECT oi.name FROM order_items oi WHERE oi.order_id=o.id LIMIT 1) AS item_name,
+                  (SELECT COALESCE((SELECT url FROM product_media m WHERE m.product_id=oi.product_id AND m.kind='image' ORDER BY position LIMIT 1), '/media/p/' || oi.product_id || '/1.svg') FROM order_items oi WHERE oi.order_id=o.id AND oi.product_id IS NOT NULL LIMIT 1) AS item_thumb
              FROM orders o JOIN users u ON u.id=o.user_id WHERE ${REAL_U} ORDER BY o.created_at DESC LIMIT 6`),
     query(`SELECT count(*)::int AS n FROM users u WHERE u.role='customer' AND ${REAL_U}`),
     query(`SELECT count(*)::int AS n FROM users u WHERE u.role='customer' AND ${REAL_U} AND u.created_at >= now() - ($1::int * interval '1 day')`, [days]),
     query('SELECT count(*)::int AS n, count(*) FILTER (WHERE stock=0)::int AS sold_out FROM products WHERE active'),
     query(`SELECT count(*) FILTER (WHERE o.status='paid')::int AS to_pack, count(*) FILTER (WHERE o.status='pending_payment')::int AS awaiting_payment FROM orders o JOIN users u ON u.id=o.user_id WHERE ${REAL_U}`),
-    query(`SELECT status, count(*)::int AS n FROM email_outbox WHERE ${cfg.stripe.apiBase ? 'true' : "to_email NOT LIKE '%@stripetest.local' AND to_email NOT LIKE '%.test' AND to_email NOT IN ('admin-verify@eternalhouse.local','bench@eternalhouse.local')"} GROUP BY status`),
+    query(`SELECT status, count(*)::int AS n FROM email_outbox WHERE ${cfg.stripe.apiBase ? 'true' : "to_email NOT LIKE '%@stripetest.local' AND to_email NOT LIKE '%.test' AND to_email NOT IN ('dev@eternalhouse.local','admin@eternalhouse.local','admin-verify@eternalhouse.local','bench@eternalhouse.local')"} GROUP BY status`),
   ]);
   const c = kc.rows[0], p = kp.rows[0];
   const delta = (a, b) => (b ? Math.round(((a - b) / b) * 100) : (a ? 100 : 0));
@@ -61,7 +64,9 @@ router.get('/products', page(async (req) => {
   const like = '%' + q.replace(/[%_\\]/g, '\\$&') + '%';
   const lim = 150;
   const [rows, cnt] = await Promise.all([
-    query(`SELECT id, name, brand, category, price_inr, stock, active, (SELECT url FROM product_media m WHERE m.product_id=products.id AND m.kind='image' ORDER BY position LIMIT 1) AS thumb FROM products
+    query(`SELECT id, name, brand, category, price_inr, stock, active,
+                  COALESCE((SELECT url FROM product_media m WHERE m.product_id=products.id AND m.kind='image' ORDER BY position LIMIT 1), '/media/p/' || products.id || '/1.svg') AS thumb
+             FROM products
             WHERE ($1='' OR name ILIKE $2 OR brand ILIKE $2) ORDER BY (record_id LIKE 'ADM-%') DESC, created_at DESC, rank LIMIT ${lim}`, [q, like]),
     query('SELECT count(*)::int AS n FROM products WHERE ($1=\'\' OR name ILIKE $2 OR brand ILIKE $2)', [q, like]),
   ]);
@@ -71,7 +76,8 @@ router.get('/products', page(async (req) => {
 router.get('/orders', page(async () => ({
   rows: (await query(`SELECT o.id, o.order_no, o.status, o.total, o.created_at, o.payment_provider, o.provider_payment_id, o.ship_to, u.email,
                              (SELECT COALESCE(sum(qty),0)::int FROM order_items WHERE order_id=o.id) AS units,
-                             (SELECT oi.name FROM order_items oi WHERE oi.order_id=o.id LIMIT 1) AS item_name
+                             (SELECT oi.name FROM order_items oi WHERE oi.order_id=o.id LIMIT 1) AS item_name,
+                             (SELECT COALESCE((SELECT url FROM product_media m WHERE m.product_id=oi.product_id AND m.kind='image' ORDER BY position LIMIT 1), '/media/p/' || oi.product_id || '/1.svg') FROM order_items oi WHERE oi.order_id=o.id AND oi.product_id IS NOT NULL LIMIT 1) AS item_thumb
                         FROM orders o JOIN users u ON u.id=o.user_id WHERE ${liveOnly('u')} ORDER BY o.created_at DESC LIMIT 100`)).rows,
 })));
 
@@ -80,7 +86,7 @@ router.get('/users', page(async () => ({
 })));
 
 router.get('/emails', page(async () => ({
-  rows: (await query(`SELECT id, to_email, subject, kind, status, error, created_at FROM email_outbox WHERE ${cfg.stripe.apiBase ? 'true' : "to_email NOT LIKE '%@stripetest.local' AND to_email NOT LIKE '%.test' AND to_email NOT IN ('admin-verify@eternalhouse.local','bench@eternalhouse.local')"} ORDER BY id DESC LIMIT 100`)).rows,
+  rows: (await query(`SELECT id, to_email, subject, kind, status, error, created_at FROM email_outbox WHERE ${cfg.stripe.apiBase ? 'true' : "to_email NOT LIKE '%@stripetest.local' AND to_email NOT LIKE '%.test' AND to_email NOT IN ('dev@eternalhouse.local','admin@eternalhouse.local','admin-verify@eternalhouse.local','bench@eternalhouse.local')"} ORDER BY id DESC LIMIT 100`)).rows,
 })));
 
 const mailSvc = require('../services/mail');

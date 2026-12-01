@@ -126,5 +126,14 @@ let parsedProd = {};
 try { parsedProd = JSON.parse((goodProd.stdout || '').trim()); } catch (_) {}
 ok('production config boots cleanly with valid HTTPS/prod secrets and disables DEV_LOGIN', goodProd.status === 0 && parsedProd.isProd === true && parsedProd.devLogin === false && parsedProd.pay === 'razorpay', goodProd.stderr);
 
+// 6. Admin real-data / thumbnail / no-Google-on-dashboard / S3 media fallback checks
+const adminSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'routes', 'admin.js'), 'utf8');
+const oauthSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'auth', 'googleOAuth.js'), 'utf8');
+const serverSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'server.js'), 'utf8');
+ok('admin queries filter dev test accounts cleanly via liveOnly', /dev@eternalhouse\.local/.test(adminSrc) && /liveOnly/.test(adminSrc));
+ok('admin queries include product thumb / item_thumb for products, low stock & orders', /AS thumb/.test(adminSrc) && /AS item_thumb/.test(adminSrc));
+ok('dashboard Google OAuth login is disabled in googleOAuth.js', /req\.query\.app === 'dashboard'/.test(oauthSrc) && /pw_only/.test(oauthSrc));
+ok('server.js falls back to S3 GetObject for /media/r/:key/:file', /GetObjectCommand/.test(serverSrc) && /\/media\/r\/:key\/:file/.test(serverSrc));
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
