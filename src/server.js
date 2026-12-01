@@ -1,5 +1,7 @@
 'use strict';
 // EternalHouse backend — JSON API only. The storefront (ui) and admin (dashboard) are separate apps that talk to this.
+const path = require('path');
+const fs = require('fs');
 const express = require('express');
 const compression = require('compression');
 const rateLimit = require('express-rate-limit');
@@ -12,6 +14,7 @@ const { sessionMw, flushAllSessions } = require('./middleware/session');
 const { router: authRouter } = require('./auth/googleOAuth');
 const art = require('./services/art');
 
+const rootDir = fs.existsSync(path.join(process.cwd(), 'db', 'schema.sql')) ? process.cwd() : path.join(__dirname, '..');
 const app = express();
 app.set('trust proxy', 1);
 app.disable('x-powered-by');
@@ -20,6 +23,7 @@ app.set('etag', 'strong');
 // Health check sits before hostGuard so AWS ALB / ECS target-group checks using private container IPs succeed.
 app.get('/api/health', async (req, res) => {
   const out = { db: { ok: false }, valkey: await valkey.ping() };
+  if (Array.isArray(cfg.configProblems) && cfg.configProblems.length) out.configProblems = cfg.configProblems;
   try { const t = Date.now(); await query('SELECT 1'); out.db = { ok: true, ms: Date.now() - t }; } catch (e) { out.db = { ok: false, reason: e.message }; }
   res.status(out.db.ok ? 200 : 503).json({ ok: out.db.ok, ...out });
 });
@@ -67,7 +71,7 @@ app.get('/media/p/:id/:n.svg', async (req, res, next) => {
   } catch (e) { next(e); }
 });
 // real CSV product photography (served cleanly as /media/r/<key>/<1..4>.jpg)
-const realMediaDir = require('path').join(__dirname, '..', 'data', 'real-media');
+const realMediaDir = path.join(rootDir, 'data', 'real-media');
 app.use('/media/r', express.static(realMediaDir, {
   maxAge: '1h',
   index: false,
@@ -158,37 +162,43 @@ app.use((err, req, res, next) => { // eslint-disable-line no-unused-vars
 });
 
 // Apply the (idempotent) schema additions at boot so a fresh deploy never needs a manual migration.
-const migrate = () => query(require('fs').readFileSync(require('path').join(__dirname, '..', 'db', 'schema.sql'), 'utf8'))
-  .then(() => console.log('[db] schema up to date'))
+const schemaFile = path.join(rootDir, 'db', 'schema.sql');
+const migrate = () => (fs.existsSync(schemaFile)
+  ? query(fs.readFileSync(schemaFile, 'utf8')).then(() => console.log('[db] schema up to date'))
+  : Promise.resolve())
   .catch((e) => console.error('[db] schema migration FAILED:', e.message));
 valkey.init();
-warm(2);
-migrate().then(() => {
-  catalogCache.warm().catch(() => {});
-  products(true).catch(() => {});
-});
-const server = app.listen(cfg.port, () => {
-  console.log(`EternalHouse backend listening on :${cfg.port}  (${cfg.isProd ? 'production' : 'development'})`);
-  console.log(`[origins] ui ${cfg.uiOrigin} | dashboard ${cfg.dashboardOrigin} | hosts ${cfg.allowedHosts.join(', ')}`);
-  console.log(`[oauth] Redirect URIs to whitelist in Google Cloud Console: ${cfg.google.redirectUris.ui}  and  ${cfg.google.redirectUris.dashboard}`);
-  console.log(`[oauth] Google ${cfg.googleConfigured ? 'configured' : 'NOT configured'}${cfg.devLogin ? ' | DEV_LOGIN on' : ''}`);
-  // FIX: say exactly what is missing instead of silently hiding the "Continue with Google" button.
-  if (!cfg.googleConfigured) {
-    const miss = [!cfg.google.clientId && 'GOOGLE_CLIENT_ID', (!cfg.google.clientSecret || cfg.google.clientSecret.length <= 8 || /^(dev-google-secret|REPLACE_|CHANGE_ME)/i.test(cfg.google.clientSecret)) && 'GOOGLE_CLIENT_SECRET'].filter(Boolean);
-    console.warn(`[oauth] WARNING: Google sign-in is OFF — missing/invalid in backend/.env: ${miss.join(', ')}`);
-  }
-  if (!cfg.adminEmails.length) console.warn('[oauth] WARNING: ADMIN_EMAILS is empty — no Google account will get admin access (username/password admin login still works)');
-  console.log(`[pay] mode: ${cfg.paymentMode}${cfg.paymentMode === 'razorpay' ? (cfg.razorpayTestMode ? ' (Razorpay TEST)' : ' (Razorpay LIVE)') : cfg.stripeConfigured ? (cfg.stripeTestMode ? ' (Stripe TEST)' : ' (Stripe LIVE)') : ''} | help AI ${cfg.groqConfigured ? 'ON' : 'off'}`);
-  console.log(`[mail] ${(cfg.mail.smtp.user && cfg.mail.smtp.pass && cfg.mail.from) ? `smtp (${cfg.mail.smtp.host}:${cfg.mail.smtp.port} as ${cfg.mail.smtp.user})` : 'logged-only (no SMTP)'}`);
-});
-
-function shutdown() {
-  server.close(async () => {
-    await Promise.allSettled([catalogCache.flushViewsToDb(), flushAllSessions(), valkey.close()]);
-    require('./db/pool').pool.end().finally(() => process.exit(0));
+if (!cfg.isVercel && (cfg.db.host || cfg.db.url)) {
+  warm(2);
+  migrate().then(() => {
+    catalogCache.warm().catch(() => {});
+    products(true).catch(() => {});
   });
-  setTimeout(() => process.exit(1), 5000).unref();
 }
-process.on('SIGTERM', shutdown); process.on('SIGINT', shutdown);
+
+if (require.main === module && !cfg.isVercel) {
+  const server = app.listen(cfg.port, () => {
+    console.log(`EternalHouse backend listening on :${cfg.port}  (${cfg.isProd ? 'production' : 'development'})`);
+    console.log(`[origins] ui ${cfg.uiOrigin} | dashboard ${cfg.dashboardOrigin} | hosts ${cfg.allowedHosts.join(', ')}`);
+    console.log(`[oauth] Redirect URIs to whitelist in Google Cloud Console: ${cfg.google.redirectUris.ui}  and  ${cfg.google.redirectUris.dashboard}`);
+    console.log(`[oauth] Google ${cfg.googleConfigured ? 'configured' : 'NOT configured'}${cfg.devLogin ? ' | DEV_LOGIN on' : ''}`);
+    if (!cfg.googleConfigured) {
+      const miss = [!cfg.google.clientId && 'GOOGLE_CLIENT_ID', (!cfg.google.clientSecret || cfg.google.clientSecret.length <= 8 || /^(dev-google-secret|REPLACE_|CHANGE_ME)/i.test(cfg.google.clientSecret)) && 'GOOGLE_CLIENT_SECRET'].filter(Boolean);
+      console.warn(`[oauth] WARNING: Google sign-in is OFF — missing/invalid in backend/.env: ${miss.join(', ')}`);
+    }
+    if (!cfg.adminEmails.length) console.warn('[oauth] WARNING: ADMIN_EMAILS is empty — no Google account will get admin access (username/password admin login still works)');
+    console.log(`[pay] mode: ${cfg.paymentMode}${cfg.paymentMode === 'razorpay' ? (cfg.razorpayTestMode ? ' (Razorpay TEST)' : ' (Razorpay LIVE)') : cfg.stripeConfigured ? (cfg.stripeTestMode ? ' (Stripe TEST)' : ' (Stripe LIVE)') : ''} | help AI ${cfg.groqConfigured ? 'ON' : 'off'}`);
+    console.log(`[mail] ${(cfg.mail.smtp.user && cfg.mail.smtp.pass && cfg.mail.from) ? `smtp (${cfg.mail.smtp.host}:${cfg.mail.smtp.port} as ${cfg.mail.smtp.user})` : 'logged-only (no SMTP)'}`);
+  });
+
+  function shutdown() {
+    server.close(async () => {
+      await Promise.allSettled([catalogCache.flushViewsToDb(), flushAllSessions(), valkey.close()]);
+      require('./db/pool').pool.end().finally(() => process.exit(0));
+    });
+    setTimeout(() => process.exit(1), 5000).unref();
+  }
+  process.on('SIGTERM', shutdown); process.on('SIGINT', shutdown);
+}
 
 module.exports = app;

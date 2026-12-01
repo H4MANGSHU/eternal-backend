@@ -3,6 +3,7 @@ require('dotenv').config();
 
 const env = process.env;
 const isProd = env.NODE_ENV === 'production';
+const isVercel = env.VERCEL === '1';
 const PLACEHOLDER = /^(dev-google-secret|REPLACE_|CHANGE_ME)/i;
 
 const int = (v, d) => {
@@ -10,6 +11,12 @@ const int = (v, d) => {
   return Number.isFinite(n) ? n : d;
 };
 const list = (v) => (v || '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
+const normOrigin = (raw, fallback) => {
+  const v = String(raw || '').trim().replace(/\/+$/, '') || fallback;
+  if (/^https?:\/\//i.test(v)) return v;
+  const proto = /^(localhost|127\.0\.0\.1)(:\d+)?$/i.test(v) ? 'http://' : 'https://';
+  return proto + v;
+};
 
 const rawStripeKey = (env.STRIPE_SECRET_KEY || '').trim();
 const rawWebhookSecret = (env.STRIPE_WEBHOOK_SECRET || '').trim();
@@ -20,10 +27,11 @@ const rzpKeySecret = (env.RAZORPAY_KEY_SECRET || (rzpKeyFromStripeEnv ? rawWebho
 
 const cfg = {
   isProd,
+  isVercel,
   port: int(env.PORT, 4000),
   allowedHosts: list(env.ALLOWED_HOSTS),
-  uiOrigin: (env.UI_ORIGIN || env.APP_ORIGIN || 'http://localhost:3000').replace(/\/+$/, ''),
-  dashboardOrigin: (env.DASHBOARD_ORIGIN || 'http://localhost:3001').replace(/\/+$/, ''),
+  uiOrigin: normOrigin(env.UI_ORIGIN || env.APP_ORIGIN, 'http://localhost:3000'),
+  dashboardOrigin: normOrigin(env.DASHBOARD_ORIGIN, 'http://localhost:3001'),
   cookie: { sameSite: (env.COOKIE_SAMESITE || 'lax').toLowerCase(), domain: (env.COOKIE_DOMAIN || '').trim() || undefined },
   db: {
     url: env.DATABASE_URL,
@@ -121,21 +129,29 @@ for (const [app, o] of [['ui', ui], ['dashboard', dash]]) {
 }
 if (isProd && ui && ui.protocol !== 'https:') problems.push('UI_ORIGIN must be https in production');
 if (isProd && dash && dash.protocol !== 'https:') problems.push('DASHBOARD_ORIGIN must be https in production');
+if (isVercel) {
+  for (const h of [env.VERCEL_PROJECT_PRODUCTION_URL, env.VERCEL_URL, env.VERCEL_BRANCH_URL]) {
+    const clean = String(h || '').trim().replace(/^https?:\/\//i, '').replace(/\/+$/, '').toLowerCase();
+    if (clean && !cfg.allowedHosts.includes(clean)) cfg.allowedHosts.push(clean);
+  }
+}
 if (!['lax', 'none', 'strict'].includes(cfg.cookie.sameSite)) problems.push('COOKIE_SAMESITE must be lax, strict or none');
 if (!cfg.allowedHosts.length) cfg.allowedHosts.push(`localhost:${cfg.port}`, `127.0.0.1:${cfg.port}`, `backend:${cfg.port}`);
 if (!cfg.db.url && !cfg.db.host) problems.push('DATABASE_URL or DB_HOST is required');
 if (cfg.stripe.secretKey && !cfg.stripeConfigured) problems.push('STRIPE_SECRET_KEY does not look like a Stripe key (expected sk_/rk_ + test_/live_)');
 
 if (isProd) {
-  if (!env.ALLOWED_HOSTS) problems.push('ALLOWED_HOSTS is required (the backend\'s own hostname)');
+  if (!env.ALLOWED_HOSTS && !isVercel) problems.push('ALLOWED_HOSTS is required (the backend\'s own hostname)');
   if (cfg.sessionSecret.length < 32) problems.push('SESSION_SECRET must be >= 32 chars');
   if (!cfg.googleConfigured) problems.push('GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET (real values) are required');
   if (!cfg.razorpayConfigured && !cfg.stripeConfigured) problems.push('RAZORPAY_KEY_ID / RAZORPAY_KEY_SECRET (or STRIPE_SECRET_KEY) is required in production');
   if (cfg.paymentMode === 'stripe' && !cfg.stripe.webhookSecret) console.warn('[config] WARNING: STRIPE_WEBHOOK_SECRET is not set; payments are only confirmed when the customer returns to the site');
   if (cfg.razorpayTestMode || cfg.stripeTestMode) console.warn('[config] WARNING: running in production with a TEST payment key — no real money will move');
+  cfg.configProblems = problems;
   if (problems.length) {
     console.error('FATAL config errors:\n - ' + problems.join('\n - '));
-    process.exit(1);
+    if (!isVercel) process.exit(1);
+    if (!cfg.sessionSecret) cfg.sessionSecret = require('crypto').randomBytes(32).toString('hex');
   }
 } else {
   if (!cfg.razorpayConfigured && !cfg.stripeConfigured) console.warn('[config] WARNING: No payment key configured (set RAZORPAY_KEY_ID/SECRET or STRIPE_SECRET_KEY) — checkout is disabled');

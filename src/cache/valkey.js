@@ -128,8 +128,14 @@ function ioredisBackend() {
 
 function init() {
   if (be) return;
-  if (cfg.valkey.host) be = glideBackend();
-  else if (cfg.valkey.url) be = ioredisBackend();
+  try {
+    if (cfg.valkey.host && (!cfg.isVercel || process.env.VALKEY_ON_VERCEL === '1')) be = glideBackend();
+    else if (cfg.valkey.url) be = ioredisBackend();
+  } catch (e) {
+    console.warn('[valkey] disabled cleanly:', e.message);
+    be = null;
+    healthy = false;
+  }
 }
 
 const key = (id) => `rs:prod:${id}`;

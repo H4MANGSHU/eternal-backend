@@ -1,4 +1,5 @@
 'use strict';
+require('dns').setDefaultResultOrder('ipv4first');
 const { Pool } = require('pg');
 const cfg = require('../config/env');
 
@@ -43,7 +44,7 @@ const pool = new Pool({
   ...cloudOptions(),
   max: cfg.db.poolMax,
   min: 0,
-  connectionTimeoutMillis: cfg.db.acquireTimeoutMs,
+  connectionTimeoutMillis: cfg.isVercel ? Math.min(cfg.db.acquireTimeoutMs, 10000) : cfg.db.acquireTimeoutMs,
   // FIX: keep connections warm. 30s idle eviction forced a full TLS + IAM reconnect on nearly every burst.
   idleTimeoutMillis: 10 * 60 * 1000,
   keepAlive: true,
@@ -78,7 +79,7 @@ async function query(text, params) {
       return await pool.query(text, params);
     } catch (e) {
       lastErr = e;
-      const neverConnected = /timeout exceeded when trying to connect/i.test(e.message || '');
+      const neverConnected = /timeout exceeded when trying to connect|Connection terminated due to connection timeout|timeout expired/i.test(e.message || '');
       if (!isTransient(e) || !(isRead || neverConnected)) break;
       if (neverConnected && attempt >= 1) break; // a 2nd full acquire timeout means the DB really is saturated/unreachable: stop waiting
       await sleep(150 * (attempt + 1) + Math.random() * 100);
