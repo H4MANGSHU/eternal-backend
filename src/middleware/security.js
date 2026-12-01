@@ -23,9 +23,10 @@ function hostGuard(req, res, next) {
 // CORS: only the two front-ends, with credentials. (Normally the front-ends proxy /api, so browsers never go cross-origin;
 // this keeps direct browser → API calls working too, e.g. a future SPA.)
 function cors(req, res, next) {
-  const origin = req.get('origin');
+  const rawOrigin = req.get('origin');
+  const origin = rawOrigin ? rawOrigin.replace(/\/+$/, '').toLowerCase() : '';
   if (origin && cfg.origins.includes(origin)) {
-    res.set({ 'Access-Control-Allow-Origin': origin, 'Access-Control-Allow-Credentials': 'true', Vary: 'Origin',
+    res.set({ 'Access-Control-Allow-Origin': rawOrigin, 'Access-Control-Allow-Credentials': 'true', Vary: 'Origin',
       'Access-Control-Allow-Headers': 'Content-Type, X-CSRF-Token', 'Access-Control-Allow-Methods': 'GET,POST,OPTIONS', 'Access-Control-Max-Age': '600' });
     if (req.method === 'OPTIONS') return res.status(204).end();
   } else if (req.method === 'OPTIONS') return res.status(204).end();
@@ -47,9 +48,11 @@ function csrf(req, res, next) {
   if (['GET', 'HEAD', 'OPTIONS'].includes(req.method)) return next();
   const sent = req.get('x-csrf-token') || (req.body && req.body._csrf) || '';
   const a = Buffer.from(String(sent)); const b = Buffer.from(token);
-  const origin = req.get('origin');
+  const origin = (req.get('origin') || '').replace(/\/+$/, '').toLowerCase();
   const originOk = !origin || cfg.origins.includes(origin);
-  if (a.length !== b.length || !crypto.timingSafeEqual(a, b) || !originOk) {
+  const tokenOk = a.length === b.length && crypto.timingSafeEqual(a, b);
+  if (!tokenOk || !originOk) {
+    console.warn('[csrf] rejected', req.method, req.originalUrl, { tokenOk, originOk, origin: origin || null, allowed: cfg.origins });
     return res.status(403).json({ error: 'Invalid CSRF token' });
   }
   next();

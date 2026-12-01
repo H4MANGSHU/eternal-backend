@@ -13,9 +13,8 @@ const int = (v, d) => {
 const list = (v) => (v || '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
 const normOrigin = (raw, fallback) => {
   const v = String(raw || '').trim().replace(/\/+$/, '') || fallback;
-  if (/^https?:\/\//i.test(v)) return v;
-  const proto = /^(localhost|127\.0\.0\.1)(:\d+)?$/i.test(v) ? 'http://' : 'https://';
-  return proto + v;
+  const withProto = /^https?:\/\//i.test(v) ? v : (/^(localhost|127\.0\.0\.1)(:\d+)?$/i.test(v) ? 'http://' : 'https://') + v;
+  try { return new URL(withProto).origin; } catch (_) { return withProto; }
 };
 
 const rawStripeKey = (env.STRIPE_SECRET_KEY || '').trim();
@@ -118,7 +117,7 @@ const parse = (name, v) => { try { return new URL(v); } catch { problems.push(`$
 const ui = parse('UI_ORIGIN', cfg.uiOrigin);
 const dash = parse('DASHBOARD_ORIGIN', cfg.dashboardOrigin);
 cfg.appOrigin = cfg.uiOrigin;
-cfg.origins = [cfg.uiOrigin, cfg.dashboardOrigin];
+cfg.origins = [...new Set([cfg.uiOrigin, cfg.dashboardOrigin, ...(env.EXTRA_ORIGINS || '').split(',').map((s) => normOrigin(s, '')).filter(Boolean)].map((o) => o.toLowerCase()))];
 const CB = '/auth/google/callback';
 cfg.google.redirectUris = { ui: cfg.google.redirectUri || `${cfg.uiOrigin}${CB}`, dashboard: cfg.google.dashboardRedirectUri || `${cfg.dashboardOrigin}${CB}` };
 cfg.google.redirectUri = cfg.google.redirectUris.ui;
