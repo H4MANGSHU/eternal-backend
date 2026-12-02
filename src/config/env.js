@@ -24,19 +24,21 @@ const rzpKeyFromStripeEnv = /^rzp_(test|live)_[A-Za-z0-9]{6,}$/.test(rawStripeKe
 const rzpKeyId = (env.RAZORPAY_KEY_ID || rzpKeyFromStripeEnv || '').trim();
 const rzpKeySecret = (env.RAZORPAY_KEY_SECRET || (rzpKeyFromStripeEnv ? rawWebhookSecret : '') || '').trim();
 
+const isPlaceholderOrigin = (v) => !v || /^(http:\/\/localhost\b|localhost\b)/i.test(String(v).trim()) || /replace_with_|example\.com/i.test(String(v).trim());
+
 const cfg = {
   isProd,
   isVercel,
   port: int(env.PORT, 4000),
   allowedHosts: list(env.ALLOWED_HOSTS),
   uiOrigin: normOrigin(
-    (isVercel && (!(env.UI_ORIGIN || env.APP_ORIGIN) || /^(http:\/\/localhost\b|https?:\/\/replace_with_)/i.test(env.UI_ORIGIN || env.APP_ORIGIN)))
+    (isVercel && isPlaceholderOrigin(env.UI_ORIGIN || env.APP_ORIGIN))
       ? 'https://eternal-ui.vercel.app'
       : (env.UI_ORIGIN || env.APP_ORIGIN),
     isVercel ? 'https://eternal-ui.vercel.app' : 'http://localhost:3000'
   ),
   dashboardOrigin: normOrigin(
-    (isVercel && (!env.DASHBOARD_ORIGIN || /^(http:\/\/localhost\b|https?:\/\/replace_with_)/i.test(env.DASHBOARD_ORIGIN)))
+    (isVercel && isPlaceholderOrigin(env.DASHBOARD_ORIGIN))
       ? 'https://eternal-dashboard.vercel.app'
       : env.DASHBOARD_ORIGIN,
     isVercel ? 'https://eternal-dashboard.vercel.app' : 'http://localhost:3001'
@@ -70,10 +72,10 @@ const cfg = {
   google: {
     clientId: env.GOOGLE_CLIENT_ID || '',
     clientSecret: env.GOOGLE_CLIENT_SECRET || '',
-    redirectUri: (isVercel && /^(http:\/\/localhost\b|https?:\/\/replace_with_)/i.test(env.GOOGLE_REDIRECT_URI || ''))
+    redirectUri: (isVercel && isPlaceholderOrigin(env.GOOGLE_REDIRECT_URI))
       ? ''
       : (env.GOOGLE_REDIRECT_URI || ''),
-    dashboardRedirectUri: (isVercel && /^(http:\/\/localhost\b|https?:\/\/replace_with_)/i.test(env.GOOGLE_DASHBOARD_REDIRECT_URI || ''))
+    dashboardRedirectUri: (isVercel && isPlaceholderOrigin(env.GOOGLE_DASHBOARD_REDIRECT_URI))
       ? ''
       : (env.GOOGLE_DASHBOARD_REDIRECT_URI || ''),
   },
