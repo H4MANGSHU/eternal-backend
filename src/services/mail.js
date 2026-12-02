@@ -8,13 +8,14 @@ const dns = require('dns');
 if (typeof dns.setDefaultResultOrder === 'function') dns.setDefaultResultOrder('ipv4first');
 const cfg = require('../config/env');
 const { query } = require('../db/pool');
-const { welcomeHtml, orderReceiptHtml, orderStatusHtml, alertHtml } = require('../templates/emailTemplates');
+const { welcomeHtml, orderReceiptHtml, orderStatusHtml, alertHtml, passwordOtpHtml } = require('../templates/emailTemplates');
 
 const templates = {
   welcome: (userOrName, opts) => welcomeHtml(userOrName, opts),
   orderReceipt: (o, items, couponOrNote = null, opts) => orderReceiptHtml(o, items, couponOrNote, opts),
   orderStatus: (opts) => orderStatusHtml(opts),
   alert: (title, msg, opts) => alertHtml(title, msg, opts),
+  passwordOtp: (opts) => passwordOtpHtml(opts),
 };
 
 let tokenCache = { t: 0, v: '' };
@@ -111,19 +112,31 @@ async function deliver(id, to, subject, html) {
     if (!isSyntheticLocal && cfg.mail.smtp.user && cfg.mail.smtp.pass && cfg.mail.from) {
       const mid = await smtpSend(to, subject, html);
       await query("UPDATE email_outbox SET status='sent', sent_at=now(), error=$2 WHERE id=$1", [id, mid ? 'smtp:' + String(mid).slice(0, 120) : null]);
+      return { ok: true, status: 'sent', messageId: mid || null };
     } else if (!isSyntheticLocal && cfg.mail.brevoKey && cfg.mail.from) {
       const mid = await brevoSend(to, subject, html);
       await query("UPDATE email_outbox SET status='sent', sent_at=now(), error=$2 WHERE id=$1", [id, mid ? 'brevo:' + mid : null]);
+      return { ok: true, status: 'sent', messageId: mid || null };
     } else if (!isSyntheticLocal && cfg.mail.refreshToken && cfg.googleConfigured) {
       await gmailSend(to, subject, html);
       await query("UPDATE email_outbox SET status='sent', sent_at=now() WHERE id=$1", [id]);
+      return { ok: true, status: 'sent', messageId: null };
     } else {
       await query("UPDATE email_outbox SET status='logged', sent_at=now() WHERE id=$1", [id]);
+      return { ok: true, status: 'logged', messageId: null };
     }
   } catch (e) {
     console.error('[mail] delivery failed:', id, to, e.message);
     await query("UPDATE email_outbox SET status='failed', error=$2 WHERE id=$1", [id, String(e.message).slice(0, 300)]).catch(() => {});
+    return { ok: false, status: 'failed', error: String(e.message || 'Delivery failed') };
   }
+}
+
+async function sendNow(to, subject, html, kind) {
+  const ins = await query('INSERT INTO email_outbox (to_email, subject, body, kind) VALUES ($1,$2,$3,$4) RETURNING id', [to, subject, html, kind]);
+  const id = ins.rows[0].id;
+  const res = await deliver(id, to, subject, html);
+  return { id, ...res };
 }
 
 // Fire-and-forget: never delays or fails a customer request.
@@ -133,4 +146,4 @@ function queue(to, subject, html, kind) {
     .catch((e) => console.error('[mail] queue failed:', e.message));
 }
 
-module.exports = { queue, templates, brevoSend, smtpSend, verifySmtp };
+module.exports = { queue, sendNow, templates, brevoSend, smtpSend, verifySmtp };

@@ -15,7 +15,7 @@ const ok = (name, cond, extra) => {
 };
 
 const tracking = require('../src/services/tracking');
-const { welcomeHtml, orderReceiptHtml, orderStatusHtml, alertHtml } = require('../src/templates/emailTemplates');
+const { welcomeHtml, orderReceiptHtml, orderStatusHtml, alertHtml, passwordOtpHtml } = require('../src/templates/emailTemplates');
 const cart = require('../src/services/cart');
 const pdfReceipt = require('../src/services/pdfReceipt');
 
@@ -146,6 +146,32 @@ const plainAdminCfg = spawnSync(process.execPath, ['-e', "const c=require('./src
   encoding: 'utf8',
 });
 ok('env enables adminPasswordLogin for non-hashed ADMIN_PASSWORD_HASH / ADMIN_PASSWORD', plainAdminCfg.status === 0 && /true/.test(plainAdminCfg.stdout));
+
+// 7. 6-digit password change OTP HTML email & schema checks
+const otpMail = passwordOtpHtml({
+  user: { name: 'Himangshu Goswami', email: 'himangshugoswami112@gmail.com' },
+  otp: '482910',
+  expiresMinutes: 10,
+  storeUrl: 'https://store.eternalhouse.example',
+});
+ok('password OTP email is complete clean HTML with 6-digit code & dynamic user info',
+  /^<!DOCTYPE html>/i.test(otpMail) && /<\/html>$/i.test(otpMail)
+  && /482910/.test(otpMail)
+  && /Himangshu Goswami/.test(otpMail)
+  && /himangshugoswami112@gmail\.com/.test(otpMail)
+  && /10 minutes/i.test(otpMail));
+ok('schema.sql adds users.password_hash & password_otps table',
+  /ADD COLUMN IF NOT EXISTS password_hash text/.test(schema) && /CREATE TABLE IF NOT EXISTS password_otps/.test(schema));
+const vercelDashCfg = spawnSync(process.execPath, ['-e', "const c=require('./src/config/env'); console.log(c.uiOrigin, c.dashboardOrigin)"], {
+  cwd: path.join(__dirname, '..'),
+  env: { ...process.env, VERCEL: '1', UI_ORIGIN: 'http://localhost:3000', DASHBOARD_ORIGIN: 'http://localhost:3001', ALLOWED_HOSTS: 'eternal-backend-henna.vercel.app' },
+  encoding: 'utf8',
+});
+ok('env resolves Vercel UI_ORIGIN & DASHBOARD_ORIGIN fallbacks cleanly when VERCEL=1',
+  vercelDashCfg.status === 0 && /https:\/\/eternal-ui\.vercel\.app/.test(vercelDashCfg.stdout) && /https:\/\/eternal-dashboard\.vercel\.app/.test(vercelDashCfg.stdout));
+const catalogCacheSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'cache', 'catalogCache.js'), 'utf8');
+ok('catalogCache exposes heroEditorial women outfits and clean side-profile shoe ordering',
+  /HERO_EDITORIAL_HASHES/.test(catalogCacheSrc) && /heroEditorial/.test(catalogCacheSrc) && /sortWeight/.test(catalogCacheSrc));
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

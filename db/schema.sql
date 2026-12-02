@@ -192,3 +192,18 @@ CREATE TABLE IF NOT EXISTS wishlist_items (
   UNIQUE (owner_key, product_id)
 );
 CREATE INDEX IF NOT EXISTS wishlist_owner_idx ON wishlist_items (owner_key, created_at DESC);
+
+-- Password login & 6-digit email OTP reset for signed-up users
+ALTER TABLE users ADD COLUMN IF NOT EXISTS password_hash text;
+
+CREATE TABLE IF NOT EXISTS password_otps (
+  id         bigserial PRIMARY KEY,
+  user_id    uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  email      text NOT NULL,
+  code_hash  text NOT NULL,
+  attempts   integer NOT NULL DEFAULT 0,
+  expires_at timestamptz NOT NULL,
+  used_at    timestamptz,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS password_otps_email_idx ON password_otps (email, created_at DESC);

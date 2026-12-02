@@ -29,8 +29,18 @@ const cfg = {
   isVercel,
   port: int(env.PORT, 4000),
   allowedHosts: list(env.ALLOWED_HOSTS),
-  uiOrigin: normOrigin(env.UI_ORIGIN || env.APP_ORIGIN, 'http://localhost:3000'),
-  dashboardOrigin: normOrigin(env.DASHBOARD_ORIGIN, 'http://localhost:3001'),
+  uiOrigin: normOrigin(
+    (isVercel && (!(env.UI_ORIGIN || env.APP_ORIGIN) || /^http:\/\/localhost\b/i.test(env.UI_ORIGIN || env.APP_ORIGIN)))
+      ? 'https://eternal-ui.vercel.app'
+      : (env.UI_ORIGIN || env.APP_ORIGIN),
+    isVercel ? 'https://eternal-ui.vercel.app' : 'http://localhost:3000'
+  ),
+  dashboardOrigin: normOrigin(
+    (isVercel && (!env.DASHBOARD_ORIGIN || /^http:\/\/localhost\b/i.test(env.DASHBOARD_ORIGIN)))
+      ? 'https://eternal-dashboard.vercel.app'
+      : env.DASHBOARD_ORIGIN,
+    isVercel ? 'https://eternal-dashboard.vercel.app' : 'http://localhost:3001'
+  ),
   cookie: { sameSite: (env.COOKIE_SAMESITE || 'lax').toLowerCase(), domain: (env.COOKIE_DOMAIN || '').trim() || undefined },
   db: {
     url: env.DATABASE_URL,

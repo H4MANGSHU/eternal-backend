@@ -327,4 +327,75 @@ function alertHtml(title, msg, opts = {}) {
   });
 }
 
-module.exports = { welcomeHtml, orderReceiptHtml, orderStatusHtml, alertHtml };
+function renderOtpDigits(code) {
+  const digits = String(code || '').replace(/\D/g, '').slice(0, 6).split('');
+  const cells = digits.map((digit) => (
+    '<td style="padding:0 5px">' +
+      '<div style="width:44px;height:54px;line-height:54px;text-align:center;background:#111111;color:#ffffff;font-family:\'SFMono-Regular\',Consolas,\'Liberation Mono\',Menlo,monospace;font-size:24px;font-weight:800;border-radius:10px;border:1px solid #c9a45c">' +
+        esc(digit) +
+      '</div>' +
+    '</td>'
+  )).join('');
+
+  return (
+    '<table role="presentation" cellspacing="0" cellpadding="0" border="0" align="center" style="margin:0 auto">' +
+      `<tr>${cells}</tr>` +
+    '</table>'
+  );
+}
+
+/**
+ * Dynamic HTML 6-Digit Password Change / Reset OTP Email.
+ */
+function passwordOtpHtml({ user = {}, otp = '000000', expiresMinutes = 10, requestedAt, storeUrl } = {}) {
+  const safeStore = defaultStoreUrl({ storeUrl });
+  const email = user.email || '';
+  const customerName = resolveName(user.name, email);
+  const first = firstWord(customerName);
+  const code = String(otp || '').replace(/\D/g, '').padStart(6, '0').slice(0, 6);
+  const sentAt = fmtDateTime(requestedAt || new Date());
+  const resetLink = `${safeStore}/login?mode=reset${email ? '&email=' + encodeURIComponent(email) : ''}`;
+
+  const bodyHtml =
+    `<p style="margin:0 0 14px 0;font-size:15px;line-height:1.65;color:#2c2a27">Hi <b>${esc(first)}</b>,</p>` +
+    '<p style="margin:0 0 20px 0;font-size:14.5px;line-height:1.65;color:#44403c">' +
+      'Use the 6-digit verification code below to verify your identity and set a new password for your <b>EternalHouse</b> account.' +
+    '</p>' +
+    '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background-color:#faf8f4;border:1.5px solid #c9a45c;border-radius:12px;margin:0 0 22px 0">' +
+      '<tr><td align="center" style="padding:22px 18px">' +
+        '<p style="margin:0 0 14px 0;font-size:10.5px;font-weight:700;letter-spacing:.18em;text-transform:uppercase;color:#8c6d2f">Your 6-Digit Verification OTP</p>' +
+        renderOtpDigits(code) +
+        `<p style="margin:14px 0 0 0;font-size:12px;color:#6b665d">Code: <b style="color:#111111;letter-spacing:.12em">${esc(code)}</b> &nbsp;·&nbsp; Expires in <b>${esc(expiresMinutes)} minutes</b></p>` +
+      '</td></tr>' +
+    '</table>' +
+    '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background-color:#faf8f4;border:1px solid #e7e1d6;border-radius:10px;margin:0 0 20px 0">' +
+      '<tr><td style="padding:14px 18px">' +
+        '<p style="margin:0 0 8px 0;font-size:11px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:#8c6d2f">Verification Request Details</p>' +
+        '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="font-size:13px;line-height:1.8">' +
+          `<tr><td style="color:#6b665d;width:40%">Account Holder</td><td align="right" style="font-weight:600;color:#111111">${esc(customerName)}</td></tr>` +
+          (email ? `<tr><td style="color:#6b665d">Email Address</td><td align="right" style="font-weight:600;color:#111111">${esc(email)}</td></tr>` : '') +
+          `<tr><td style="color:#6b665d">Requested On</td><td align="right" style="color:#111111">${esc(sentAt)}</td></tr>` +
+          `<tr><td style="color:#6b665d">Validity Window</td><td align="right">${badgePill(`${expiresMinutes} Min One-Time Code`, 'gold')}</td></tr>` +
+        '</table>' +
+      '</td></tr>' +
+    '</table>' +
+    '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="margin:0 0 22px 0">' +
+      '<tr><td style="padding:12px 14px;border-left:3px solid #111111;background:#f8f7f5">' +
+        '<p style="margin:0 0 4px 0;font-size:13px;font-weight:700;color:#111111">Security Notice</p>' +
+        '<p style="margin:0;font-size:12.5px;line-height:1.6;color:#57534e">' +
+          'Never share this 6-digit OTP with anyone. If you did not request a password change, you can safely ignore this email — your password will remain unchanged.' +
+        '</p>' +
+      '</td></tr>' +
+    '</table>' +
+    `<p style="margin:4px 0 18px 0"><a href="${esc(resetLink)}" style="display:inline-block;padding:12px 22px;background:#111111;color:#ffffff;text-decoration:none;border-radius:8px;font-size:13px;font-weight:600">Enter OTP &amp; Change Password →</a></p>`;
+
+  return shell({
+    eyebrow: 'ACCOUNT SECURITY · PASSWORD VERIFICATION',
+    headline: `Your 6-digit code: ${code}`,
+    preheader: `Use OTP ${code} within ${expiresMinutes} minutes to change your EternalHouse password.`,
+    bodyHtml,
+    storeUrl: safeStore,
+  });
+}
+
+module.exports = { welcomeHtml, orderReceiptHtml, orderStatusHtml, alertHtml, passwordOtpHtml };

@@ -69,9 +69,17 @@ function splitSizes(raw) {
 }
 
 const SHOE_STAGE_MEDIA_FIX = {
-  a78484ca1c6e: { color: 'crimson red', hex: '#c81e2b' },
-  '2a850b4a90aa': { color: 'charcoal slate', hex: '#474340' },
+  a78484ca1c6e: { color: 'crimson red', hex: '#c81e2b', sortWeight: 8 },
+  '2a850b4a90aa': { color: 'charcoal slate', hex: '#474340', sortWeight: 4 },
+  '8bc797588ea0': { sortWeight: 0 },
+  '1f2743c8603f': { sortWeight: 1 },
+  a665970ae1ad: { sortWeight: 5 },
+  ba1523d6bca0: { sortWeight: 0 },
+  d3b5a9c0e67a: { sortWeight: 1 },
+  ad033fcaecfb: { sortWeight: 0 },
+  '733b677bc275': { sortWeight: 4 },
 };
+const HERO_EDITORIAL_HASHES = ['bf5074fbebec', 'c68c85f46253', 'bb88a63e6345', '32473396bdea'];
 const SHOE_STAGE_SKIP_HASHES = new Set(['98d7f1e79c0d', 'e1f46258b86a']);
 const SHOE_STAGE_SKIP_BRANDS = new Set(['converse']);
 const SHOE_STAGE_PREFERRED = [
@@ -199,7 +207,14 @@ function buildState(prodRows, lookRows) {
     };
   };
   const shoeStage = stageGroups.map((g) => {
-    const lead = g[0];
+    const orderedG = [...g].sort((a, b) => {
+      const fa = SHOE_STAGE_MEDIA_FIX[shoeMediaHash(a.images)];
+      const fb = SHOE_STAGE_MEDIA_FIX[shoeMediaHash(b.images)];
+      const wa = fa && typeof fa.sortWeight === 'number' ? fa.sortWeight : 2;
+      const wb = fb && typeof fb.sortWeight === 'number' ? fb.sortWeight : 2;
+      return wa - wb || a.rank - b.rank;
+    });
+    const lead = orderedG[0];
     const leadVar = mapShoeVariant(lead);
     return {
       id: lead.id,
@@ -212,9 +227,23 @@ function buildState(prodRows, lookRows) {
       price_inr: lead.price_inr,
       price_usd: Number(lead.price_usd) || 0,
       images: leadVar.imgs,
-      variants: g.map(mapShoeVariant),
+      variants: orderedG.map(mapShoeVariant),
     };
   });
+
+  // Hero carousel: crystal-clear editorial women-in-clothes portraits in front 3+ slots
+  const heroEditorial = [];
+  const heroSeenIds = new Set();
+  for (const hh of HERO_EDITORIAL_HASHES) {
+    const hit = active.find((p) => p.images.length && shoeMediaHash(p.images) === hh && !heroSeenIds.has(p.id));
+    if (hit) { heroSeenIds.add(hit.id); heroEditorial.push(hit); }
+  }
+  for (const p of byRank) {
+    if (heroEditorial.length >= 4) break;
+    if (p.gender === 'Women' && p.category === 'Outfits' && p.images.length && !heroSeenIds.has(p.id)) {
+      heroSeenIds.add(p.id); heroEditorial.push(p);
+    }
+  }
 
   const brandMinRank = new Map();
   for (const p of active) {
@@ -278,6 +307,7 @@ function buildState(prodRows, lookRows) {
   };
   const homeRes = {
     top: top.map(cardSlim),
+    heroEditorial: heroEditorial.map(cardSlim),
     cats,
     stats,
     looks: home.looks.map((l) => ({ id: l.id, title: l.title, designer: l.designer, year: l.year })),

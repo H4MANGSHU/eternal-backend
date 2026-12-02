@@ -195,4 +195,127 @@ router.post('/auth/logout', (req, res, next) => {
   });
 });
 
+// ---- Customer Password Sign-In + 6-Digit Email OTP Password Change ----
+const otpHash = (userId, code) => crypto.createHmac('sha256', cfg.sessionSecret || 'otp-secret')
+  .update(`${userId}:${String(code).trim()}`).digest('hex');
+
+const otpReqLimiter = rateLimit({ windowMs: 10 * 60 * 1000, limit: 8, standardHeaders: true, legacyHeaders: false,
+  handler: (req, res) => res.status(429).json({ ok: false, error: 'Too many OTP requests. Please wait a few minutes.' }) });
+
+const pwLoginLimiter = rateLimit({ windowMs: 10 * 60 * 1000, limit: 15, standardHeaders: true, legacyHeaders: false,
+  handler: (req, res) => (req.is('application/json') || req.get('accept') === 'application/json')
+    ? res.status(429).json({ ok: false, error: 'Too many sign-in attempts. Please wait a few minutes.' })
+    : res.redirect('/login?e=locked') });
+
+router.post('/auth/login', pwLoginLimiter, async (req, res, next) => {
+  try {
+    const email = String((req.body && req.body.email) || '').trim().toLowerCase().slice(0, 120);
+    const pw = String((req.body && req.body.password) || '').slice(0, 200);
+    const wantsJson = req.is('application/json') || /application\/json/i.test(req.get('accept') || '');
+    const fail = (errCode, msg) => (wantsJson
+      ? res.status(401).json({ ok: false, error: msg })
+      : res.redirect('/login?e=' + errCode + '&next=' + encodeURIComponent(safeNext(req.body && req.body.next))));
+    if (!email || !pw) return fail('badcreds', 'Enter both email and password.');
+    const { rows } = await query('SELECT id, email, name, picture, role, password_hash FROM users WHERE lower(email)=$1 LIMIT 1', [email]);
+    const u = rows[0];
+    if (!u || !u.password_hash || !password.verify(pw, u.password_hash)) {
+      return fail('badcreds', 'Incorrect email or password (or set a password via Email OTP below).');
+    }
+    await query('UPDATE users SET last_login=now() WHERE id=$1', [u.id]);
+    await establishSession(req, u);
+    if (req.app.locals.dropUser) req.app.locals.dropUser(u.id);
+    if (wantsJson) return res.json({ ok: true, next: safeNext(req.body && req.body.next) });
+    res.redirect(safeNext(req.body && req.body.next));
+  } catch (e) { next(e); }
+});
+
+router.post('/auth/password-otp/request', otpReqLimiter, async (req, res, next) => {
+  try {
+    const rawEmail = req.user ? req.user.email : ((req.body && req.body.email) || '');
+    const email = String(rawEmail).trim().toLowerCase().slice(0, 120);
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) {
+      return res.status(400).json({ ok: false, error: 'Enter a valid registered email address.' });
+    }
+    const { rows } = await query('SELECT id, email, name, role, created_at FROM users WHERE lower(email)=$1 LIMIT 1', [email]);
+    const user = rows[0];
+    if (!user) {
+      return res.status(404).json({ ok: false, error: 'No signed-up account found for that email. Sign in with Google first.' });
+    }
+    const recent = await query(
+      "SELECT id FROM password_otps WHERE user_id=$1 AND used_at IS NULL AND created_at > now() - interval '30 seconds' LIMIT 1",
+      [user.id]
+    );
+    if (recent.rows[0]) {
+      return res.status(429).json({ ok: false, error: 'Please wait 30 seconds before requesting another 6-digit OTP.' });
+    }
+    const code = String(crypto.randomInt(100000, 1000000));
+    const hashed = otpHash(user.id, code);
+    await query('UPDATE password_otps SET used_at=now() WHERE user_id=$1 AND used_at IS NULL', [user.id]);
+    await query(
+      "INSERT INTO password_otps (user_id, email, code_hash, expires_at) VALUES ($1,$2,$3, now() + interval '10 minutes')",
+      [user.id, user.email, hashed]
+    );
+    const subj = `Your EternalHouse 6-digit verification code: ${code}`;
+    const html = mail.templates.passwordOtp({ user, otp: code, expiresMinutes: 10, storeUrl: cfg.uiOrigin });
+    const sent = await mail.sendNow(user.email, subj, html, 'password_otp');
+    if (!sent.ok) {
+      return res.status(502).json({ ok: false, error: 'Could not send OTP email right now. Please try again shortly.' });
+    }
+    return res.json({ ok: true, email: user.email, status: sent.status, message: `A 6-digit verification code has been sent to ${user.email}.` });
+  } catch (e) { next(e); }
+});
+
+router.post('/auth/password-otp/reset', otpReqLimiter, async (req, res, next) => {
+  try {
+    const b = req.body || {};
+    const rawEmail = req.user ? req.user.email : (b.email || '');
+    const email = String(rawEmail).trim().toLowerCase().slice(0, 120);
+    const otp = String(b.otp || '').trim();
+    const newPassword = String(b.newPassword || '');
+    const confirmPassword = String(b.confirmPassword || '');
+
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return res.status(400).json({ ok: false, error: 'Enter a valid email address.' });
+    if (!/^\d{6}$/.test(otp)) return res.status(400).json({ ok: false, error: 'Enter the exact 6-digit OTP code from your email.' });
+    if (newPassword.length < 8 || newPassword.length > 200) {
+      return res.status(400).json({ ok: false, error: 'New password must be 8 to 200 characters long.' });
+    }
+    if (newPassword !== confirmPassword) {
+      return res.status(400).json({ ok: false, error: 'New password and confirm password do not match.' });
+    }
+
+    const uRes = await query('SELECT id, email, name, role FROM users WHERE lower(email)=$1 LIMIT 1', [email]);
+    const user = uRes.rows[0];
+    if (!user) return res.status(404).json({ ok: false, error: 'Account not found.' });
+
+    const otpRes = await query(
+      'SELECT id, code_hash, attempts, expires_at FROM password_otps WHERE user_id=$1 AND used_at IS NULL ORDER BY id DESC LIMIT 1',
+      [user.id]
+    );
+    const rec = otpRes.rows[0];
+    if (!rec) return res.status(400).json({ ok: false, error: 'No active OTP found. Request a new 6-digit code.' });
+    if (new Date(rec.expires_at).getTime() <= Date.now()) {
+      await query('UPDATE password_otps SET used_at=now() WHERE id=$1', [rec.id]);
+      return res.status(400).json({ ok: false, error: 'This 6-digit OTP has expired. Request a fresh code.' });
+    }
+    if (rec.attempts >= 5) {
+      await query('UPDATE password_otps SET used_at=now() WHERE id=$1', [rec.id]);
+      return res.status(429).json({ ok: false, error: 'Too many wrong attempts. Request a new 6-digit code.' });
+    }
+
+    const got = Buffer.from(otpHash(user.id, otp), 'hex');
+    const want = Buffer.from(rec.code_hash, 'hex');
+    if (got.length !== want.length || !crypto.timingSafeEqual(got, want)) {
+      await query('UPDATE password_otps SET attempts=attempts+1 WHERE id=$1', [rec.id]);
+      return res.status(400).json({ ok: false, error: 'Invalid 6-digit OTP code. Please check your email and try again.' });
+    }
+
+    const newHash = password.hash(newPassword);
+    await query('UPDATE users SET password_hash=$1 WHERE id=$2', [newHash, user.id]);
+    await query('UPDATE password_otps SET used_at=now() WHERE id=$1', [rec.id]);
+    if (req.app.locals.dropUser) req.app.locals.dropUser(user.id);
+    if (!req.user) await establishSession(req, user);
+    return res.json({ ok: true, message: 'Password updated cleanly. You can now sign in with your new password.' });
+  } catch (e) { next(e); }
+});
+
 module.exports = { router, safeNext };
