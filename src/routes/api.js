@@ -155,6 +155,9 @@ router.post('/checkout', needUser, async (req, res, next) => {
     if (ship.line1.length < 4 || ship.city.length < 2 || ship.state.length < 2 || !/^[A-Za-z0-9\- ]{4,10}$/.test(ship.pin)) {
       return res.status(400).json({ error: 'Please complete the shipping address (valid street, city, state, and postal code).' });
     }
+    if (!geoapify.isPinFormatServiceable(ship.pin)) {
+      return res.status(400).json({ error: `PIN code "${ship.pin}" is not serviceable for delivery. Order cannot be placed.`, field: 'pin' });
+    }
     let geoVerified = false;
     if (cfg.geoapifyConfigured && !cfg.stripe.apiBase) {
       try {
@@ -219,10 +222,10 @@ router.post('/help', helpLimiter, async (req, res) => {
   } catch (_) { /* ignore */ }
   messages.push({
     role: 'system',
-    content: 'You are the concise, helpful shopping assistant for EternalHouse ("Style Never Dies"), a curated luxury & streetwear store. ' +
-      'Store facts: 1,200 curated items across Shoes, Skincare, Glasses & sunglasses, Shirts, Belts, Outfits, Accessories, Pants, Thrift / vintage, T-shirts, Watches, and Rings. ' +
-      'Every bag automatically gets a flat ₹50 off instant discount. After placing a paid order, customers unlock an exclusive reward coupon (up to ₹50 off with a random <10 char code) usable on their next bag. ' +
-      'Shipping is verified via Geoapify and delivery arrives in 8-14 days with full tracking. Payments run securely via Razorpay. ' +
+    content: 'You are the concise, helpful shopping assistant for EternalHouse ("Style Never Dies", Established 2019 · Mumbai, Since 2013 · Bhandup West, Mumbai · Now shipping pan-India, Registered Office: 402 Sunrise Industrial Estate, LBS Marg, Bhandup West, Mumbai 400078, GSTIN: 24CYDPH8967Q3ZH, CIN: U52100MH2019PTC123456). ' +
+      'Store facts: 1,200+ curated items with real INR and live USD pricing. Every bag automatically gets flat ₹50 instant off + earned Savana reward coupons up to ₹50 off on future bags. ' +
+      'Shipping policy: Flat ₹49 delivery, free above ₹499. Dispatched within 24 hours Monday to Saturday (no dispatch Sundays or public holidays). Tracking emailed 10–20 min after order placement; delivery in 7–10 working days (9–15 day live tracking window) to serviceable pin codes verified at checkout. Three failed attempts cause RTO (prepaid RTO refunded minus ₹99 freight). ' +
+      'Cancellation: Free cancellation any time before dispatch; after dispatch treated as return. Address changes accepted up to dispatch only. ' +
       catalogHint + ' Keep answers friendly, accurate, and under 3 short sentences.',
   });
   for (const m of hist) {
@@ -282,8 +285,8 @@ router.post('/admin/products/:id', needAdmin, async (req, res, next) => {
     if (Number.isNaN(stock)) return res.status(400).json({ error: 'Stock must be a whole number, 0 or more' });
     const active = b.active === undefined ? null : b.active === true || b.active === 'true';
     const { rows } = await query(
-      `UPDATE products SET price_inr=COALESCE($2,price_inr), stock=COALESCE($3,stock), active=COALESCE($4,active), updated_at=now()
-        WHERE id=$1 RETURNING id, price_inr, stock, active`, [id, price, stock, active]);
+      `UPDATE products SET price_inr=COALESCE($2,price_inr), price_usd=COALESCE(ROUND($2::numeric / $5::numeric, 2), price_usd), stock=COALESCE($3,stock), active=COALESCE($4,active), updated_at=now()
+        WHERE id=$1 RETURNING id, price_inr, price_usd, stock, active`, [id, price, stock, active, cfg.usdInr || 92.5]);
     if (!rows[0]) return res.status(404).json({ error: 'Not found' });
     await valkey.evict([id]);
     catalogCache.patchProduct(id, rows[0]);
@@ -329,6 +332,13 @@ router.post('/admin/orders/:id/status', needAdmin, async (req, res, next) => {
       }
     }
     res.json({ ok: true, refunded: !!r.refunded });
+  } catch (e) { next(e); }
+});
+
+router.get('/cron/mail', async (req, res, next) => {
+  try {
+    const out = await mail.flushDueEmails(20);
+    res.json({ ok: true, ...out });
   } catch (e) { next(e); }
 });
 

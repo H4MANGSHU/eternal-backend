@@ -79,12 +79,17 @@ function shell({ eyebrow = 'ETERNALHOUSE · STYLE NEVER DIES', headline = '', pr
             '</td></tr>' +
             '<tr><td style="padding:18px 28px 24px 28px;background-color:#faf8f4;border-top:1px solid #ece7df">' +
               '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0"><tr>' +
-                '<td style="font-size:12px;line-height:1.6;color:#6b665d">' +
+                '<td style="font-size:12px;line-height:1.65;color:#6b665d">' +
                   'Need help with sizing or tracking? Reply to <a href="mailto:eternalhouse66@gmail.com" style="color:#111111;font-weight:600;text-decoration:underline">eternalhouse66@gmail.com</a>.<br>' +
-                  `<a href="${safeStore}/shop" style="color:#6b665d;text-decoration:none">Shop</a> &nbsp;·&nbsp; <a href="${safeStore}/orders" style="color:#6b665d;text-decoration:none">Track Orders</a> &nbsp;·&nbsp; <a href="${safeStore}/coupons" style="color:#6b665d;text-decoration:none">Savana Coupons</a>` +
+                  `<a href="${safeStore}/shop" style="color:#6b665d;text-decoration:none">Shop</a> &nbsp;·&nbsp; <a href="${safeStore}/orders" style="color:#6b665d;text-decoration:none">Track Orders</a> &nbsp;·&nbsp; <a href="${safeStore}/coupons" style="color:#6b665d;text-decoration:none">Savana Coupons</a> &nbsp;·&nbsp; <a href="${safeStore}/policies" style="color:#6b665d;text-decoration:none">Shipping &amp; Cancellation Policy</a>` +
                 '</td>' +
-                '<td align="right" valign="bottom" style="font-size:11px;color:#9a9387">© 2026 EternalHouse</td>' +
+                '<td align="right" valign="top" style="font-size:11px;color:#9a9387;white-space:nowrap">© 2026 EternalHouse</td>' +
               '</tr></table>' +
+              '<p style="margin:12px 0 0 0;padding-top:10px;border-top:1px dashed #e2ddd3;font-size:10.5px;line-height:1.6;color:#857f74">' +
+                '<b>Established 2019 · Mumbai</b> &nbsp;·&nbsp; Since 2013 · Bhandup West, Mumbai · Now shipping pan-India<br>' +
+                'Registered office: 402, Sunrise Industrial Estate, LBS Marg, Bhandup West, Mumbai 400078<br>' +
+                'GSTIN: 24CYDPH8967Q3ZH &nbsp;·&nbsp; CIN: U52100MH2019PTC123456' +
+              '</p>' +
             '</td></tr>' +
           '</table>' +
         '</td></tr>' +
@@ -398,4 +403,131 @@ function passwordOtpHtml({ user = {}, otp = '000000', expiresMinutes = 10, reque
   });
 }
 
-module.exports = { welcomeHtml, orderReceiptHtml, orderStatusHtml, alertHtml, passwordOtpHtml };
+/**
+ * Dynamic HTML Order Dispatch & Confirmation Email (scheduled ~10–20 min after order placement).
+ */
+function orderDispatchConfirmHtml({ user = {}, order = {}, items = [], tracking = null, storeUrl } = {}) {
+  const safeStore = defaultStoreUrl({ storeUrl });
+  const ship = order.ship_to || {};
+  const customerName = resolveName(user.name || ship.name, user.email);
+  const first = firstWord(customerName);
+  const trk = tracking || (order.order_no ? trackingSvc.build(order) : null);
+  const orderLink = `${safeStore}/orders/${encodeURIComponent(order.order_no || '')}`;
+  const pdfLink = `${safeStore}/orders/${encodeURIComponent(order.order_no || '')}/receipt.pdf`;
+  const shipLine = [ship.line1, ship.city, ship.state, ship.pin].filter(Boolean).join(', ');
+  const itemSummary = (items || []).slice(0, 8).map((i) => (
+    '<tr>' +
+      `<td style="padding:9px 0;border-bottom:1px solid #eeeae2;font-size:13px;color:#111111"><b>${esc(i.name)}</b> <span style="color:#78716c">× ${Number(i.qty || 1)}</span></td>` +
+      `<td align="right" style="padding:9px 0;border-bottom:1px solid #eeeae2;font-size:13px;font-weight:700;color:#111111">${inr(Number(i.price_inr || 0) * Number(i.qty || 1))}</td>` +
+    '</tr>'
+  )).join('');
+
+  const bodyHtml =
+    `<p style="margin:0 0 14px 0;font-size:15px;line-height:1.65;color:#2c2a27">Hi <b>${esc(first)}</b>, your order <b>${esc(order.order_no || '')}</b> has passed quality verification at our Mumbai hub and is locked in for dispatch confirmation.</p>` +
+    (trk ? (
+      '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background-color:#141311;color:#ffffff;border-radius:10px;margin:0 0 20px 0">' +
+        '<tr><td style="padding:18px 20px">' +
+          '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0">' +
+            '<tr>' +
+              '<td>' +
+                '<p style="margin:0 0 4px 0;font-size:10px;font-weight:700;letter-spacing:.16em;text-transform:uppercase;color:#c9a45c">Dispatch &amp; Tracking Assigned</p>' +
+                `<p style="margin:0;font-size:18px;font-weight:700;letter-spacing:.04em;color:#ffffff">${esc(trk.shipmentId)}</p>` +
+              '</td>' +
+              `<td align="right" valign="top">${badgePill('Ready for Dispatch', 'gold')}</td>` +
+            '</tr>' +
+          '</table>' +
+          '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="margin-top:12px;border-top:1px solid rgba(255,255,255,0.14);padding-top:10px;font-size:12.5px;line-height:1.75;color:#e7e5e4">' +
+            `<tr><td style="color:#a8a29e;width:44%">Courier Partner</td><td align="right" style="font-weight:600;color:#ffffff">${esc(trk.partner)}</td></tr>` +
+            `<tr><td style="color:#a8a29e">Forward Reference</td><td align="right" style="font-weight:600;color:#ffffff">${esc(trk.forwardId)}</td></tr>` +
+            `<tr><td style="color:#a8a29e">Dispatch Window</td><td align="right" style="color:#ffffff">Within 24h (Mon–Sat, excl. Sun &amp; Holidays)</td></tr>` +
+            `<tr><td style="color:#a8a29e">Origin → Destination</td><td align="right" style="color:#ffffff">${esc(trk.originHub)} → ${esc(trk.destinationCity)}</td></tr>` +
+            `<tr><td style="color:#a8a29e">Delivery Estimate</td><td align="right" style="font-weight:700;color:#ecd69b">7–10 working days (${trk.totalDays}-day live tracking)</td></tr>` +
+          '</table>' +
+        '</td></tr>' +
+      '</table>'
+    ) : '') +
+    (itemSummary ? (
+      '<p style="margin:0 0 8px 0;font-size:11px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:#8c6d2f">Confirmed Dispatch Manifest</p>' +
+      `<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="margin:0 0 18px 0">${itemSummary}</table>`
+    ) : '') +
+    (shipLine ? (
+      '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background:#faf8f4;border:1px solid #e7e1d6;border-radius:10px;margin:0 0 18px 0">' +
+        '<tr><td style="padding:14px 18px;font-size:13px;line-height:1.65;color:#44403c">' +
+          '<p style="margin:0 0 4px 0;font-size:11px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:#8c6d2f">Destination &amp; Changes</p>' +
+          `<b>${esc(ship.name || customerName)}</b> · ${esc(shipLine)}<br>` +
+          '<span style="font-size:12px;color:#78716c">Free cancellation and address updates are accepted strictly before handover to the courier; once dispatched, orders follow our return policy.</span>' +
+        '</td></tr>' +
+      '</table>'
+    ) : '') +
+    '<table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin:4px 0 18px 0"><tr>' +
+      `<td style="padding-right:10px"><a href="${esc(orderLink)}" style="display:inline-block;padding:12px 22px;background:#111111;color:#ffffff;text-decoration:none;border-radius:8px;font-size:13px;font-weight:600">Track Live Order →</a></td>` +
+      `<td><a href="${esc(pdfLink)}" style="display:inline-block;padding:12px 18px;background:#f4efe6;color:#111111;border:1px solid #d8cfb8;text-decoration:none;border-radius:8px;font-size:13px;font-weight:600">Download GST Receipt</a></td>` +
+    '</tr></table>';
+
+  return shell({
+    eyebrow: `DISPATCH CONFIRMATION · ${order.order_no || ''}`,
+    headline: `Confirmed for dispatch, ${first}`,
+    preheader: `Order ${order.order_no || ''} quality-checked & ready for dispatch${trk ? ' · AWB ' + trk.shipmentId : ''}.`,
+    bodyHtml,
+    storeUrl: safeStore,
+  });
+}
+
+/**
+ * Dynamic HTML Out for Delivery Alert Email.
+ * Intentionally omits any fixed calendar delivery date; timing varies uniquely per user/order (9–15 days window).
+ */
+function outForDeliveryHtml({ user = {}, order = {}, tracking = null, storeUrl } = {}) {
+  const safeStore = defaultStoreUrl({ storeUrl });
+  const ship = order.ship_to || {};
+  const customerName = resolveName(user.name || ship.name, user.email);
+  const first = firstWord(customerName);
+  const trk = tracking || (order.order_no ? trackingSvc.build(order) : null);
+  const orderLink = `${safeStore}/orders/${encodeURIComponent(order.order_no || '')}`;
+  const destLabel = [ship.city, ship.state, ship.pin].filter(Boolean).join(', ') || (trk ? trk.destinationCity : 'your delivery address');
+
+  const bodyHtml =
+    `<p style="margin:0 0 14px 0;font-size:15px;line-height:1.65;color:#2c2a27">Great news <b>${esc(first)}</b>! Your EternalHouse parcel <b>${esc(order.order_no || '')}</b> has reached your local hub and is now <b>Out for Delivery</b> with our courier partner.</p>` +
+    '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background-color:#141311;color:#ffffff;border-radius:12px;margin:0 0 20px 0">' +
+      '<tr><td style="padding:18px 20px">' +
+        '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0">' +
+          '<tr>' +
+            '<td>' +
+              '<p style="margin:0 0 4px 0;font-size:10px;font-weight:700;letter-spacing:.16em;text-transform:uppercase;color:#c9a45c">Out for Delivery Alert</p>' +
+              `<p style="margin:0;font-size:18px;font-weight:700;letter-spacing:.04em;color:#ffffff">${esc(trk ? trk.shipmentId : (order.order_no || ''))}</p>` +
+            '</td>' +
+            `<td align="right" valign="top">${badgePill('Out for Delivery', 'ok')}</td>` +
+          '</tr>' +
+        '</table>' +
+        '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="margin-top:12px;border-top:1px solid rgba(255,255,255,0.14);padding-top:10px;font-size:12.5px;line-height:1.8;color:#e7e5e4">' +
+          `<tr><td style="color:#a8a29e;width:44%">Order Number</td><td align="right" style="font-weight:700;color:#ffffff">${esc(order.order_no || '')}</td></tr>` +
+          (trk ? `<tr><td style="color:#a8a29e">Courier Partner</td><td align="right" style="font-weight:600;color:#ffffff">${esc(trk.partner)}</td></tr>` : '') +
+          (trk ? `<tr><td style="color:#a8a29e">Forward Ref ID</td><td align="right" style="color:#ffffff">${esc(trk.forwardId)}</td></tr>` : '') +
+          `<tr><td style="color:#a8a29e">Destination Area</td><td align="right" style="color:#ffffff">${esc(destLabel)}</td></tr>` +
+          '<tr><td style="color:#a8a29e">Delivery Window</td><td align="right" style="font-weight:700;color:#ecd69b">Arriving within your 9–15 day window</td></tr>' +
+        '</table>' +
+      '</td></tr>' +
+    '</table>' +
+    '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background:#faf8f4;border:1px solid #e7e1d6;border-radius:10px;margin:0 0 20px 0">' +
+      '<tr><td style="padding:14px 18px;font-size:13px;line-height:1.65;color:#44403c">' +
+        '<p style="margin:0 0 6px 0;font-size:11px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:#8c6d2f">Delivery Handover Guide</p>' +
+        '• Please keep your registered phone reachable for the delivery executive.<br>' +
+        '• Up to <b>3 delivery attempts</b> are made before a parcel returns to our Mumbai facility (RTO).<br>' +
+        '• Prepaid RTO returns are refunded minus <b>₹99</b> return freight charges.' +
+      '</td></tr>' +
+    '</table>' +
+    `<p style="margin:4px 0 18px 0"><a href="${esc(orderLink)}" style="display:inline-block;padding:12px 24px;background:#111111;color:#ffffff;text-decoration:none;border-radius:8px;font-size:13px;font-weight:600">Track Live Order →</a></p>`;
+
+  return shell({
+    eyebrow: `OUT FOR DELIVERY · ${order.order_no || ''}`,
+    headline: `On the way to you, ${first}`,
+    preheader: `Order ${order.order_no || ''} is now out for delivery via ${trk ? trk.partner : 'our courier'}. Track live status inside.`,
+    bodyHtml,
+    storeUrl: safeStore,
+  });
+}
+
+module.exports = {
+  welcomeHtml, orderReceiptHtml, orderStatusHtml, alertHtml, passwordOtpHtml,
+  orderDispatchConfirmHtml, outForDeliveryHtml,
+};

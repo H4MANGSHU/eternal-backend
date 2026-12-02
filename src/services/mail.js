@@ -8,7 +8,10 @@ const dns = require('dns');
 if (typeof dns.setDefaultResultOrder === 'function') dns.setDefaultResultOrder('ipv4first');
 const cfg = require('../config/env');
 const { query } = require('../db/pool');
-const { welcomeHtml, orderReceiptHtml, orderStatusHtml, alertHtml, passwordOtpHtml } = require('../templates/emailTemplates');
+const {
+  welcomeHtml, orderReceiptHtml, orderStatusHtml, alertHtml, passwordOtpHtml,
+  orderDispatchConfirmHtml, outForDeliveryHtml,
+} = require('../templates/emailTemplates');
 
 const templates = {
   welcome: (userOrName, opts) => welcomeHtml(userOrName, opts),
@@ -16,6 +19,8 @@ const templates = {
   orderStatus: (opts) => orderStatusHtml(opts),
   alert: (title, msg, opts) => alertHtml(title, msg, opts),
   passwordOtp: (opts) => passwordOtpHtml(opts),
+  orderDispatchConfirm: (opts) => orderDispatchConfirmHtml(opts),
+  outForDelivery: (opts) => outForDeliveryHtml(opts),
 };
 
 let tokenCache = { t: 0, v: '' };
@@ -139,11 +144,48 @@ async function sendNow(to, subject, html, kind) {
   return { id, ...res };
 }
 
-// Fire-and-forget: never delays or fails a customer request.
+// Fire-and-forget immediate email: never delays or fails a customer request.
 function queue(to, subject, html, kind) {
-  query('INSERT INTO email_outbox (to_email, subject, body, kind) VALUES ($1,$2,$3,$4) RETURNING id', [to, subject, html, kind])
+  query('INSERT INTO email_outbox (to_email, subject, body, kind, send_after) VALUES ($1,$2,$3,$4,now()) RETURNING id', [to, subject, html, kind])
     .then((r) => deliver(r.rows[0].id, to, subject, html))
     .catch((e) => console.error('[mail] queue failed:', e.message));
 }
 
-module.exports = { queue, sendNow, templates, brevoSend, smtpSend, verifySmtp };
+// Schedule a deferred transactional email (either delay in minutes OR explicit Date/ISO string).
+async function scheduleDelayed(to, subject, html, kind, delayOrDate = 15) {
+  const sendAt = delayOrDate instanceof Date || (typeof delayOrDate === 'string' && delayOrDate.length > 8)
+    ? new Date(delayOrDate)
+    : new Date(Date.now() + Math.max(1, Number(delayOrDate) || 15) * 60000);
+  const { rows } = await query(
+    "INSERT INTO email_outbox (to_email, subject, body, kind, status, send_after) VALUES ($1,$2,$3,$4,'queued',$5) RETURNING id, send_after",
+    [to, subject, html, kind, sendAt.toISOString()]
+  );
+  return rows[0];
+}
+
+// Flush queued scheduled emails whose send_after timestamp is now due (atomic SKIP LOCKED).
+async function flushDueEmails(limit = 15) {
+  const { rows } = await query(
+    `WITH due AS (
+       SELECT id FROM email_outbox
+        WHERE status = 'queued' AND send_after <= now()
+        ORDER BY send_after ASC
+        LIMIT $1
+        FOR UPDATE SKIP LOCKED
+     )
+     UPDATE email_outbox e
+        SET status = 'sending'
+       FROM due
+      WHERE e.id = due.id
+      RETURNING e.id, e.to_email, e.subject, e.body`,
+    [Math.max(1, Math.min(50, Number(limit) || 15))]
+  );
+  let sent = 0, failed = 0;
+  for (const r of rows) {
+    const out = await deliver(r.id, r.to_email, r.subject, r.body);
+    if (out.ok) sent++; else failed++;
+  }
+  return { claimed: rows.length, sent, failed };
+}
+
+module.exports = { queue, sendNow, scheduleDelayed, flushDueEmails, templates, brevoSend, smtpSend, verifySmtp };

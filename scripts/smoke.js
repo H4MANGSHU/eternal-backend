@@ -15,8 +15,9 @@ const ok = (name, cond, extra) => {
 };
 
 const tracking = require('../src/services/tracking');
-const { welcomeHtml, orderReceiptHtml, orderStatusHtml, alertHtml, passwordOtpHtml } = require('../src/templates/emailTemplates');
+const { welcomeHtml, orderReceiptHtml, orderStatusHtml, alertHtml, passwordOtpHtml, orderDispatchConfirmHtml, outForDeliveryHtml } = require('../src/templates/emailTemplates');
 const cart = require('../src/services/cart');
+const geoapify = require('../src/services/geoapify');
 const pdfReceipt = require('../src/services/pdfReceipt');
 
 // 1. Dynamic HTML Welcome Email
@@ -81,11 +82,35 @@ const sHtml = orderStatusHtml({
 ok('order status update email is dynamic HTML with track ID', /^<!DOCTYPE html>/i.test(sHtml) && sHtml.includes(trk.shipmentId) && /Dispatched &amp; In Transit/.test(sHtml));
 ok('alert template renders complete HTML', /^<!DOCTYPE html>/i.test(alertHtml('Test', 'Hello world')));
 
-// 4. Server-authoritative cart pricing & PDF receipt
+// 4. Server-authoritative cart pricing & shipping rules (Flat ₹49; free above ₹499) & PDF receipt
 const totals = cart.totals([{ price: 600, qty: 2 }], { code: 'EH8Z9K2P', discount_rs: 40, discount_pct: 10 });
-ok('cart totals apply flat ₹50 + earned coupon + free shipping', totals.subtotal === 1200 && totals.flatDiscount === 50 && totals.couponDiscount === 40 && totals.shipping === 0 && totals.total === 1110);
+ok('cart totals apply flat ₹50 + earned coupon + free shipping above ₹499', totals.subtotal === 1200 && totals.flatDiscount === 50 && totals.couponDiscount === 40 && totals.shipping === 0 && totals.total === 1110);
+const lowTotals = cart.totals([{ price: 400, qty: 1 }]);
+ok('cart applies flat ₹49 shipping when order net total is ₹499 or below', lowTotals.flatDiscount === 50 && lowTotals.shipping === 49 && lowTotals.total === 399);
 const pdfBuf = pdfReceipt.build({ order: sampleOrder, items: [{ name: 'Nike Dunk Low Retro', brand: 'Nike', price_inr: 499, qty: 1 }], user: { name: 'Himangshu', email: 'himangshugoswami112@gmail.com' } });
-ok('PDF receipt generator builds valid PDF header/EOF', Buffer.isBuffer(pdfBuf) && pdfBuf.toString('latin1').startsWith('%PDF-1.4') && pdfBuf.toString('latin1').includes('%%EOF'));
+ok('PDF receipt builds valid PDF header/EOF with GSTIN, CIN & Mumbai address',
+  Buffer.isBuffer(pdfBuf) && pdfBuf.toString('latin1').startsWith('%PDF-1.4') && pdfBuf.toString('latin1').includes('%%EOF')
+  && pdfBuf.toString('latin1').includes('24CYDPH8967Q3ZH') && pdfBuf.toString('latin1').includes('U52100MH2019PTC123456'));
+
+// 4b. Tracking 9–15d per-user range + Dispatch Confirmation & Out for Delivery email templates + PIN check
+let minTrkDays = 99, maxTrkDays = 0;
+const seenOfdDates = new Set();
+for (let k = 0; k < 200; k++) {
+  const tk = tracking.build({ order_no: `EH-261202-U${k}`, user_id: `user-${k}`, created_at: '2026-12-02T09:00:00Z', ship_to: { city: 'Mumbai', pin: '400078' } });
+  if (tk.totalDays < minTrkDays) minTrkDays = tk.totalDays;
+  if (tk.totalDays > maxTrkDays) maxTrkDays = tk.totalDays;
+  seenOfdDates.add(tk.outForDeliveryDate.slice(0, 10));
+}
+ok('tracking enforces per-user 9–15 day delivery & varies out-for-delivery date across users', minTrkDays >= 9 && maxTrkDays <= 15 && seenOfdDates.size >= 4);
+const dspHtml = orderDispatchConfirmHtml({ user: { name: 'Himangshu Goswami', email: 'himangshugoswami112@gmail.com' }, order: sampleOrder, items: [{ name: 'Nike Dunk Low Retro', brand: 'Nike', price_inr: 499, qty: 1 }], tracking: trk, storeUrl: 'https://store.eternalhouse.example' });
+ok('order dispatch confirmation email includes AWB, Mumbai GSTIN/CIN & policies',
+  /^<!DOCTYPE html>/i.test(dspHtml) && dspHtml.includes(trk.shipmentId) && /24CYDPH8967Q3ZH/.test(dspHtml) && /U52100MH2019PTC123456/.test(dspHtml) && /402, Sunrise Industrial Estate/.test(dspHtml));
+const ofdHtml = outForDeliveryHtml({ user: { name: 'Himangshu Goswami', email: 'himangshugoswami112@gmail.com' }, order: sampleOrder, tracking: trk, storeUrl: 'https://store.eternalhouse.example' });
+const expDateStr = new Date(trk.expectedDelivery).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' });
+ok('out-for-delivery email is complete HTML without mentioning an exact delivery date',
+  /^<!DOCTYPE html>/i.test(ofdHtml) && ofdHtml.includes(trk.shipmentId) && /Out for Delivery/i.test(ofdHtml) && !ofdHtml.includes(expDateStr) && !ofdHtml.includes(trk.expectedDelivery.slice(0, 10)));
+ok('geoapify rejects obviously unserviceable PIN formats while accepting real PINs',
+  geoapify.isPinFormatServiceable('400078') === true && geoapify.isPinFormatServiceable('781001') === true && geoapify.isPinFormatServiceable('000000') === false && geoapify.isPinFormatServiceable('999999') === false);
 
 // 5. Fresh-DB deployment readiness checks (schema ordering & production env guard)
 const schema = fs.readFileSync(path.join(__dirname, '..', 'db', 'schema.sql'), 'utf8');

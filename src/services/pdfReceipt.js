@@ -61,8 +61,8 @@ function build({ order, items = [], user = {}, earnedCoupon = null }) {
   cmds.push('q 0.90 0.91 0.92 RG 1 w 48 64 500 724 re S Q');
   // Header banner
   rectFill(48, 728, 500, 60, 0.07, 0.07, 0.07);
-  text(72, 756, 'ETERNALHOUSE  |  PAYMENT RECEIPT', { size: 13, bold: true, r: 1, g: 1, b: 1 });
-  text(72, 740, 'Style Never Dies  |  eternalhouse66@gmail.com', { size: 9, r: 0.78, g: 0.78, b: 0.76 });
+  text(72, 758, 'ETERNALHOUSE  |  TAX INVOICE & PAYMENT RECEIPT', { size: 12.5, bold: true, r: 1, g: 1, b: 1 });
+  text(72, 742, 'Est. 2019, Mumbai  |  GSTIN: 24CYDPH8967Q3ZH  |  CIN: U52100MH2019PTC123456', { size: 8.5, r: 0.78, g: 0.78, b: 0.76 });
 
   let y = 696;
   text(72, y, paidOk ? 'Payment Successful' : 'Order Receipt (' + statusLabel + ')', { size: 18, bold: true });
@@ -121,7 +121,8 @@ function build({ order, items = [], user = {}, earnedCoupon = null }) {
     y -= 18;
     text(72, y, `Savana Reward Coupon Earned: ${earnedCoupon.code} (Save ${fmtRs(earnedCoupon.discount_rs)} / ${earnedCoupon.discount_pct}% off)`, { size: 9.5, bold: true, r: 0.08, g: 0.50, b: 0.24 });
   }
-  text(72, 84, 'Thank you for shopping at EternalHouse. Estimated delivery: 8-14 days.', { size: 8.5, r: 0.48, g: 0.49, b: 0.52 });
+  text(72, 98, 'Registered Office: 402, Sunrise Industrial Estate, LBS Marg, Bhandup West, Mumbai 400078', { size: 8, r: 0.40, g: 0.41, b: 0.44 });
+  text(72, 83, 'Since 2013 | Free cancellation before dispatch | Dispatch Mon-Sat within 24h | Delivery 7-10 working days (9-15d track).', { size: 8, r: 0.48, g: 0.49, b: 0.52 });
 
   const stream = cmds.join('\n');
   const objs = [

@@ -7,8 +7,8 @@ const { query, tx } = require('../db/pool');
 const FLAT_DISCOUNT_RS = 50;
 const MAX_COUPON_RS = 50;
 const LEGACY_TEST_COUPONS = { GENZ20: { pct: 20 } };
-const FREE_SHIPPING_AT = 999;
-const SHIPPING_FEE = 99;
+const FREE_SHIPPING_AT = 499;
+const SHIPPING_FEE = 49;
 
 const CACHE_TTL_MS = 2 * 60 * 1000;
 const countCache = new Map();
@@ -107,7 +107,7 @@ function totals(items, couponObj = null) {
 
   const discount = flatDiscount + couponDiscount;
   const after = subtotal - discount;
-  const shipping = items.length === 0 || after >= FREE_SHIPPING_AT ? 0 : SHIPPING_FEE;
+  const shipping = items.length === 0 || after > FREE_SHIPPING_AT ? 0 : SHIPPING_FEE;
   return {
     subtotal,
     flatDiscount,

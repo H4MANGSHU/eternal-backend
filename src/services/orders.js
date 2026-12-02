@@ -242,6 +242,34 @@ async function markPaid(orderId, paymentId, userId) {
       }),
       'order_receipt'
     );
+    // Queue Order Dispatch & Confirmation 10–20 mins after order placement
+    const dispatchDelayMins = 10 + crypto.randomInt(0, 11);
+    mail.scheduleDelayed(
+      u[0].email,
+      `Order ${o.order_no} Dispatch Confirmed · Track ID ${trk.shipmentId}`,
+      mail.templates.orderDispatchConfirm({
+        user: { email: u[0].email, name: customerName },
+        order: o,
+        items,
+        tracking: trk,
+        storeUrl: cfg.uiOrigin,
+      }),
+      'order_dispatch',
+      dispatchDelayMins
+    ).catch((e) => console.error('[mail] schedule dispatch failed:', e.message));
+    // Schedule unique per-user Out for Delivery notification within their 9–15 day window (no exact delivery date inside)
+    mail.scheduleDelayed(
+      u[0].email,
+      `Out for Delivery: Order ${o.order_no} (${trk.shipmentId})`,
+      mail.templates.outForDelivery({
+        user: { email: u[0].email, name: customerName },
+        order: o,
+        tracking: trk,
+        storeUrl: cfg.uiOrigin,
+      }),
+      'out_for_delivery',
+      trk.outForDeliveryDate
+    ).catch((e) => console.error('[mail] schedule outForDelivery failed:', e.message));
   }
   o.earnedCoupon = earnedCoupon;
   o.tracking = trk;

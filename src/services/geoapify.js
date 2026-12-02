@@ -78,14 +78,24 @@ async function ipLookup(rawIp) {
   };
 }
 
+function isPinFormatServiceable(pin) {
+  const clean = String(pin || '').trim().replace(/\s+/g, '');
+  if (clean.length < 4 || clean.length > 10) return false;
+  if (/^(\d)\1{3,}$/.test(clean) || /^0\d{5}$/.test(clean)) return false;
+  return true;
+}
+
 async function validateAddress({ line1, city, state, pin }) {
+  if (!isPinFormatServiceable(pin)) {
+    return { valid: false, reason: `PIN code "${pin}" is not serviceable for delivery. Orders cannot be placed for unserviceable pin codes.` };
+  }
   if (!cfg.geoapifyConfigured) return { valid: true, skipped: true, normalized: null };
   const q = [line1, city, state, pin].filter(Boolean).join(', ');
   const url = `${cfg.geoapify.apiBase}/geocode/search?text=${encodeURIComponent(q)}&format=json&limit=5&apiKey=${encodeURIComponent(cfg.geoapify.apiKey)}`;
   const j = await fetchJson(url);
   const results = Array.isArray(j.results) ? j.results : [];
   if (!results.length) {
-    return { valid: false, reason: 'Location could not be verified — check street address, city, state, and postal code.' };
+    return { valid: false, reason: `PIN "${pin}" or address is not serviceable — verify your street, city, state, and postal code.` };
   }
 
   const nCity = norm(city), nState = norm(state), nPin = norm(pin);
@@ -100,19 +110,19 @@ async function validateAddress({ line1, city, state, pin }) {
     if (!best || score > best.score) best = { place, cityOk, pinOk, stateOk, score };
   }
 
-  // Must match real city OR real postal code + state with reasonable Geoapify confidence
+  // Must match serviceable postal code & city with reasonable confidence
   const p = best.place;
   const conf = p.confidence || 0;
   if (!best.cityOk && !best.pinOk) {
-    return { valid: false, reason: `City "${city}" and postal code "${pin}" did not match any verified location.` };
+    return { valid: false, reason: `PIN code "${pin}" / city "${city}" is not serviceable. Order cannot be placed.` };
   }
   if (!best.pinOk && p.pin && nPin && p.pin.slice(0, 3) !== nPin.slice(0, 3)) {
-    return { valid: false, reason: `Postal code "${pin}" does not belong to ${p.city || city} (${p.pin}).` };
+    return { valid: false, reason: `PIN code "${pin}" is not serviceable for ${p.city || city} (${p.pin}). Order cannot be placed.` };
   }
   if (conf < 0.25 && !best.cityOk) {
-    return { valid: false, reason: 'Address match confidence is too low — enter a real street, city, and postal code.' };
+    return { valid: false, reason: 'Address & PIN serviceability check failed — enter a valid serviceable street, city, state, and PIN code.' };
   }
   return { valid: true, normalized: p, matchScore: best.score };
 }
 
-module.exports = { reverse, ipLookup, validateAddress };
+module.exports = { reverse, ipLookup, validateAddress, isPinFormatServiceable };

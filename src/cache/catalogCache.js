@@ -2,6 +2,8 @@
 // Warm in-memory catalog read store (SWR + write-through patch) so storefront reads answer in <2ms
 // even when Postgres is across WAN. Checkout & cart writes still hit Postgres directly.
 const { query } = require('../db/pool');
+const cfg = require('../config/env');
+const toUsd = (inr) => Number((Number(inr || 0) / (cfg.usdInr || 92.5)).toFixed(2));
 
 const CATS = [
   'Shoes', 'Skincare', 'Glasses & sunglasses', 'Shirts',
@@ -52,7 +54,7 @@ async function flushViewsToDb() {
 const cardSlim = (p) => ({
   id: p.id, slug: p.slug, name: p.name, brand: p.brand, category: p.category,
   gender: p.gender || 'Unisex', color: p.color || '', sizes: p.sizes || '',
-  price_inr: p.price_inr, price_usd: Number(p.price_usd) || 0,
+  price_inr: p.price_inr, price_usd: toUsd(p.price_inr),
   stock: p.stock, evidence_type: p.evidence_type,
   rating: Number(p.rating) || 4.8, review_count: p.review_count || 0,
   units_sold_est: p.units_sold_est || 0, rank: p.rank,
@@ -134,6 +136,7 @@ function buildState(prodRows, lookRows) {
 
   for (const p of prodRows) {
     p.images = Array.isArray(p.images) ? p.images.slice(0, 4) : [];
+    p.price_usd = toUsd(p.price_inr);
     byId.set(p.id, p);
     if (!p.active) continue;
     active.push(p);
@@ -202,7 +205,7 @@ function buildState(prodRows, lookRows) {
       color,
       hex,
       price_inr: v.price_inr,
-      price_usd: Number(v.price_usd) || 0,
+      price_usd: toUsd(v.price_inr),
       imgs,
     };
   };
@@ -225,7 +228,7 @@ function buildState(prodRows, lookRows) {
       color: leadVar.color,
       hex: leadVar.hex,
       price_inr: lead.price_inr,
-      price_usd: Number(lead.price_usd) || 0,
+      price_usd: toUsd(lead.price_inr),
       images: leadVar.imgs,
       variants: orderedG.map(mapShoeVariant),
     };

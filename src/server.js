@@ -199,6 +199,8 @@ if (!cfg.isVercel && (cfg.db.host || cfg.db.url)) {
     catalogCache.warm().catch(() => {});
     products(true).catch(() => {});
   });
+  const mailSvc = require('./services/mail');
+  setInterval(() => mailSvc.flushDueEmails(15).catch(() => {}), 60 * 1000).unref();
 }
 
 if (require.main === module && !cfg.isVercel) {

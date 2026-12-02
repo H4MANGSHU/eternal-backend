@@ -46,7 +46,8 @@ async function sendAndLog({ to, subject, html, kind }) {
   if (nameArg) userRow.name = nameArg;
 
   const onlyOtp = process.argv.includes('--otp');
-  if (!onlyOtp) {
+  const onlyDispatch = process.argv.includes('--dispatch');
+  if (!onlyOtp && !onlyDispatch) {
     const welcomeHtml = mail.templates.welcome(userRow, { storeUrl: cfg.uiOrigin });
     const first = (userRow.name && !userRow.name.includes('@')) ? userRow.name.split(/\s+/)[0] : '';
     await sendAndLog({
@@ -57,41 +58,43 @@ async function sendAndLog({ to, subject, html, kind }) {
     });
   }
 
-  if (!onlyOtp) {
-    // Build realistic dynamic Order Placed payload (real product from DB if available)
-    const pRes = await query("SELECT id, name, brand, price_inr FROM products WHERE active ORDER BY rank LIMIT 2");
-    const items = pRes.rows.length
-      ? pRes.rows.map((p, idx) => ({ name: p.name, brand: p.brand, price_inr: p.price_inr, qty: idx === 0 ? 1 : 2 }))
-      : [{ name: 'Nike Dunk Low Retro', brand: 'Nike', price_inr: 499, qty: 1 }];
-    const subtotal = items.reduce((s, it) => s + Number(it.price_inr) * it.qty, 0);
-    const flatDiscount = 50;
-    const couponDiscount = 35;
-    const shipping = (subtotal - flatDiscount - couponDiscount) >= 999 ? 0 : 99;
-    const total = subtotal - flatDiscount - couponDiscount + shipping;
-    const sampleOrder = {
-      order_no: 'EH-' + new Date().toISOString().slice(2, 10).replace(/-/g, '') + '-TEST01',
-      subtotal,
-      discount: flatDiscount + couponDiscount,
-      flat_discount: flatDiscount,
-      coupon_discount: couponDiscount,
-      shipping,
-      total,
-      coupon: 'SAVANA35',
-      payment_provider: cfg.paymentMode || 'razorpay',
-      provider_payment_id: 'pay_test_liveverify01',
-      created_at: new Date(),
-      paid_at: new Date(),
-      ship_to: {
-        name: userRow.name || 'Valued Customer',
-        phone: '+91 98765 43210',
-        line1: 'GS Road, Zoo Tiniali',
-        city: 'Guwahati',
-        state: 'Assam',
-        pin: '781001',
-      },
-    };
-    const trk = tracking.build(sampleOrder);
-    const earnedCoupon = { code: 'EH9K4M2P', discount_rs: 45, discount_pct: 12 };
+  // Build realistic dynamic Order Placed / Dispatch / Out-for-Delivery payloads (real product from DB if available)
+  const pRes = await query("SELECT id, name, brand, price_inr FROM products WHERE active ORDER BY rank LIMIT 2");
+  const items = pRes.rows.length
+    ? pRes.rows.map((p, idx) => ({ name: p.name, brand: p.brand, price_inr: p.price_inr, qty: idx === 0 ? 1 : 2 }))
+    : [{ name: 'Nike Dunk Low Retro', brand: 'Nike', price_inr: 499, qty: 1 }];
+  const subtotal = items.reduce((s, it) => s + Number(it.price_inr) * it.qty, 0);
+  const flatDiscount = 50;
+  const couponDiscount = 35;
+  const shipping = (subtotal - flatDiscount - couponDiscount) > 499 ? 0 : 49;
+  const total = subtotal - flatDiscount - couponDiscount + shipping;
+  const sampleOrder = {
+    order_no: 'EH-' + new Date().toISOString().slice(2, 10).replace(/-/g, '') + '-TEST01',
+    user_id: userRow.id || '00000000-0000-4000-8000-000000000001',
+    subtotal,
+    discount: flatDiscount + couponDiscount,
+    flat_discount: flatDiscount,
+    coupon_discount: couponDiscount,
+    shipping,
+    total,
+    coupon: 'SAVANA35',
+    payment_provider: cfg.paymentMode || 'razorpay',
+    provider_payment_id: 'pay_test_liveverify01',
+    created_at: new Date(),
+    paid_at: new Date(),
+    ship_to: {
+      name: userRow.name || 'Valued Customer',
+      phone: '+91 98765 43210',
+      line1: '402 Sunrise Industrial Estate, LBS Marg, Bhandup West',
+      city: 'Mumbai',
+      state: 'Maharashtra',
+      pin: '400078',
+    },
+  };
+  const trk = tracking.build(sampleOrder);
+  const earnedCoupon = { code: 'EH9K4M2P', discount_rs: 45, discount_pct: 12 };
+
+  if (!onlyOtp && !onlyDispatch) {
     const orderHtml = mail.templates.orderReceipt(sampleOrder, items, earnedCoupon, {
       user: userRow,
       tracking: trk,
@@ -106,19 +109,50 @@ async function sendAndLog({ to, subject, html, kind }) {
     });
   }
 
-  const testOtp = String(Math.floor(100000 + Math.random() * 900000));
-  const otpHtml = mail.templates.passwordOtp({
-    user: userRow,
-    otp: testOtp,
-    expiresMinutes: 10,
-    storeUrl: cfg.uiOrigin,
-  });
-  await sendAndLog({
-    to,
-    subject: `Your EternalHouse 6-digit verification code: ${testOtp}`,
-    html: otpHtml,
-    kind: 'password_otp',
-  });
+  if (!onlyOtp) {
+    const dispatchHtml = mail.templates.orderDispatchConfirm({
+      user: userRow,
+      order: sampleOrder,
+      items,
+      tracking: trk,
+      storeUrl: cfg.uiOrigin,
+    });
+    await sendAndLog({
+      to,
+      subject: `Order ${sampleOrder.order_no} Dispatch Confirmed · Track ID ${trk.shipmentId}`,
+      html: dispatchHtml,
+      kind: 'order_dispatch',
+    });
+
+    const ofdHtml = mail.templates.outForDelivery({
+      user: userRow,
+      order: sampleOrder,
+      tracking: trk,
+      storeUrl: cfg.uiOrigin,
+    });
+    await sendAndLog({
+      to,
+      subject: `Out for Delivery: Order ${sampleOrder.order_no} (${trk.shipmentId})`,
+      html: ofdHtml,
+      kind: 'out_for_delivery',
+    });
+  }
+
+  if (!onlyDispatch) {
+    const testOtp = String(Math.floor(100000 + Math.random() * 900000));
+    const otpHtml = mail.templates.passwordOtp({
+      user: userRow,
+      otp: testOtp,
+      expiresMinutes: 10,
+      storeUrl: cfg.uiOrigin,
+    });
+    await sendAndLog({
+      to,
+      subject: `Your EternalHouse 6-digit verification code: ${testOtp}`,
+      html: otpHtml,
+      kind: 'password_otp',
+    });
+  }
 
   await pool.end();
 })();

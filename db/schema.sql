@@ -127,9 +127,12 @@ CREATE TABLE IF NOT EXISTS email_outbox (
   kind       text NOT NULL,
   status     text NOT NULL DEFAULT 'queued',
   error      text,
+  send_after timestamptz NOT NULL DEFAULT now(),
   created_at timestamptz NOT NULL DEFAULT now(),
   sent_at    timestamptz
 );
+ALTER TABLE email_outbox ADD COLUMN IF NOT EXISTS send_after timestamptz NOT NULL DEFAULT now();
+CREATE INDEX IF NOT EXISTS email_outbox_due_idx ON email_outbox (status, send_after) WHERE status = 'queued';
 
 -- ---- Admin dashboard additions (idempotent) ----
 ALTER TABLE products ADD COLUMN IF NOT EXISTS description text NOT NULL DEFAULT '';

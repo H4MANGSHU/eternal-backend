@@ -76,7 +76,7 @@ const cfg = {
   adminEmails: list(env.ADMIN_EMAILS),
   admin: { username: (env.ADMIN_USERNAME || '').trim(), passwordHash: (env.ADMIN_PASSWORD_HASH || env.ADMIN_PASSWORD || '').trim() },
   devLogin: env.DEV_LOGIN === '1' && !isProd,
-  usdInr: Number(env.USD_INR) || 84,
+  usdInr: Number(env.USD_INR) || 92.5,
   razorpay: {
     keyId: rzpKeyId,
     keySecret: rzpKeySecret,

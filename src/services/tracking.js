@@ -1,6 +1,6 @@
 'use strict';
-// Deterministic Flipkart/Amazon-style shipment tracking per order_no.
-// Assigns a deterministic random delivery window between 8 and 15 days after order placement.
+// Deterministic per-user & per-order shipment tracking.
+// Assigns a distinct out-for-delivery schedule and delivery window between 9 and 15 days per user & order.
 const crypto = require('crypto');
 
 const STAGES = [
@@ -13,34 +13,47 @@ const STAGES = [
 ];
 const HEADLINE = [
   'Order confirmed',
-  'Packed at Maison hub',
-  'Dispatched to courier',
+  'Quality checked & packed',
+  'Dispatched from Mumbai hub',
   'In transit to your city',
-  'Out for delivery today',
+  'Out for delivery',
   'Delivered',
 ];
 const PARTNERS = ['Blue Dart Express', 'Delhivery Surface', 'Ekart Logistics', 'Xpressbees Priority', 'Shadowfax Air'];
-const HUBS = ['Mumbai Bhiwandi Hub', 'Bengaluru Mother Hub', 'Delhi NCR Sortation', 'Hyderabad Fulfilment Center'];
+const HUBS = [
+  'Bhandup West Mumbai Hub (400078)',
+  'Mumbai Bhiwandi Mother Hub',
+  'Navi Mumbai Fulfilment Center',
+  'Andheri East Air Dispatch Hub',
+];
 const DAY = 864e5;
 
 function build(order, now = Date.now()) {
-  const h = crypto.createHash('sha256').update('eh-track:' + order.order_no).digest();
-  const start = new Date(order.paid_at || order.created_at);
+  const userSeed = order.user_id || (order.ship_to && (order.ship_to.phone || order.ship_to.pin)) || '';
+  const h = crypto.createHash('sha256').update(`eh-track:${order.order_no || ''}:${userSeed}`).digest();
+  const start = new Date(order.paid_at || order.created_at || Date.now());
   start.setUTCHours(9, 0, 0, 0);
 
-  // Guaranteed 8-14+ days (specifically 8..15 days)
-  const totalDays = 8 + (h[0] % 8);
-  const packed = 1 + (h[1] % 2);                       // day 1..2
-  const dispatched = packed + 1 + (h[2] % 2);          // day 2..4
-  const transit = Math.max(dispatched + 2, Math.floor(totalDays * 0.58));
-  const outForDelivery = Math.max(transit + 1, totalDays - 1);
-  const deliveredDay = Math.max(totalDays, outForDelivery + 1);
+  // Per-user deterministic delivery window strictly between 9 and 15 days
+  const totalDays = 9 + (h[0] % 7); // 9..15 days inclusive
+
+  // Dispatch within 24h Mon-Sat (if Day 1 falls on Sunday UTC day 0, dispatch shifts to Day 2 Monday)
+  const day1Week = new Date(start.getTime() + DAY).getUTCDay();
+  const packed = 0; // Packed within ~15 mins of confirmation (Order Dispatch & Confirmation window)
+  const dispatched = day1Week === 0 ? 2 : 1;
+  const transit = Math.max(dispatched + 3, Math.floor(totalDays * 0.56));
+  const outForDelivery = Math.max(9, Math.min(totalDays, totalDays === 9 ? 9 : totalDays - (1 + (h[4] % 2))));
+  const deliveredDay = Math.max(9, Math.min(15, Math.max(totalDays, outForDelivery)));
+
   const offsets = [0, packed, dispatched, transit, outForDelivery, deliveredDay];
-  const dates = offsets.map((d) => new Date(start.getTime() + d * DAY + ((h[d % 8] % 9) * 3600000)));
+  const dates = offsets.map((d, idx) => {
+    const extraMs = idx === 1 ? (10 + (h[1] % 11)) * 60000 : ((h[(idx + 3) % 16] % 9) * 3600000);
+    return new Date(start.getTime() + d * DAY + extraMs);
+  });
 
   let done = dates.map((d) => d.getTime() <= now);
   if (order.status === 'delivered') done = done.map(() => true);
-  else if (order.status === 'shipped') done = done.map((v, i) => v || i <= 3);
+  else if (order.status === 'shipped') done = done.map((v, i) => v || i <= 2);
   else if (order.status === 'processing') done = done.map((v, i) => v || i <= 1);
   else if (order.status === 'paid') done = done.map((v, i) => v || i === 0);
 
@@ -49,11 +62,11 @@ function build(order, now = Date.now()) {
   const originHub = HUBS[h[9] % HUBS.length];
   const notes = [
     'Seller verified item & generated GST invoice',
-    'Security-sealed in archival garment packaging',
-    `Handed over at ${originHub}`,
+    'Security-sealed in archival garment packaging at Mumbai warehouse',
+    `Dispatched Mon–Sat within 24h from ${originHub}`,
     `Reached ${shipCity} regional sortation hub`,
-    `Delivery executive assigned near ${(order.ship_to && order.ship_to.pin) || shipCity}`,
-    `Package handed over at ${shipCity}`,
+    `Out for delivery near ${(order.ship_to && order.ship_to.pin) || shipCity} (up to 3 delivery attempts)`,
+    `Delivered cleanly at ${shipCity}`,
   ];
   const num = (n) => String(h.readUIntBE(4, 6) % 10 ** n).padStart(n, '0');
 
@@ -63,7 +76,9 @@ function build(order, now = Date.now()) {
     forwardId: 'EH' + num(10),
     shipmentId: 'AWB' + num(11),
     totalDays: deliveredDay,
-    dispatchDays: packed,
+    dispatchDays: dispatched,
+    outForDeliveryDay: outForDelivery,
+    outForDeliveryDate: dates[4].toISOString(),
     originHub,
     destinationCity: shipCity,
     expectedDelivery: dates[5].toISOString(),
