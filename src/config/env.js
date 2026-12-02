@@ -30,13 +30,13 @@ const cfg = {
   port: int(env.PORT, 4000),
   allowedHosts: list(env.ALLOWED_HOSTS),
   uiOrigin: normOrigin(
-    (isVercel && (!(env.UI_ORIGIN || env.APP_ORIGIN) || /^http:\/\/localhost\b/i.test(env.UI_ORIGIN || env.APP_ORIGIN)))
+    (isVercel && (!(env.UI_ORIGIN || env.APP_ORIGIN) || /^(http:\/\/localhost\b|https?:\/\/replace_with_)/i.test(env.UI_ORIGIN || env.APP_ORIGIN)))
       ? 'https://eternal-ui.vercel.app'
       : (env.UI_ORIGIN || env.APP_ORIGIN),
     isVercel ? 'https://eternal-ui.vercel.app' : 'http://localhost:3000'
   ),
   dashboardOrigin: normOrigin(
-    (isVercel && (!env.DASHBOARD_ORIGIN || /^http:\/\/localhost\b/i.test(env.DASHBOARD_ORIGIN)))
+    (isVercel && (!env.DASHBOARD_ORIGIN || /^(http:\/\/localhost\b|https?:\/\/replace_with_)/i.test(env.DASHBOARD_ORIGIN)))
       ? 'https://eternal-dashboard.vercel.app'
       : env.DASHBOARD_ORIGIN,
     isVercel ? 'https://eternal-dashboard.vercel.app' : 'http://localhost:3001'
@@ -70,8 +70,12 @@ const cfg = {
   google: {
     clientId: env.GOOGLE_CLIENT_ID || '',
     clientSecret: env.GOOGLE_CLIENT_SECRET || '',
-    redirectUri: env.GOOGLE_REDIRECT_URI || '',
-    dashboardRedirectUri: env.GOOGLE_DASHBOARD_REDIRECT_URI || '',
+    redirectUri: (isVercel && /^(http:\/\/localhost\b|https?:\/\/replace_with_)/i.test(env.GOOGLE_REDIRECT_URI || ''))
+      ? ''
+      : (env.GOOGLE_REDIRECT_URI || ''),
+    dashboardRedirectUri: (isVercel && /^(http:\/\/localhost\b|https?:\/\/replace_with_)/i.test(env.GOOGLE_DASHBOARD_REDIRECT_URI || ''))
+      ? ''
+      : (env.GOOGLE_DASHBOARD_REDIRECT_URI || ''),
   },
   adminEmails: list(env.ADMIN_EMAILS),
   admin: { username: (env.ADMIN_USERNAME || '').trim(), passwordHash: (env.ADMIN_PASSWORD_HASH || env.ADMIN_PASSWORD || '').trim() },

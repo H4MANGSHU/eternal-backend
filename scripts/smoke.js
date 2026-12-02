@@ -212,13 +212,13 @@ ok('password OTP email is complete clean HTML with 6-digit code & dynamic user i
   && /10 minutes/i.test(otpMail));
 ok('schema.sql adds users.password_hash & password_otps table',
   /ADD COLUMN IF NOT EXISTS password_hash text/.test(schema) && /CREATE TABLE IF NOT EXISTS password_otps/.test(schema));
-const vercelDashCfg = spawnSync(process.execPath, ['-e', "const c=require('./src/config/env'); console.log(c.uiOrigin, c.dashboardOrigin)"], {
+const vercelDashCfg = spawnSync(process.execPath, ['-e', "const c=require('./src/config/env'); console.log(c.uiOrigin, c.dashboardOrigin, c.google.redirectUri)"], {
   cwd: path.join(__dirname, '..'),
-  env: { ...process.env, VERCEL: '1', UI_ORIGIN: 'http://localhost:3000', DASHBOARD_ORIGIN: 'http://localhost:3001', ALLOWED_HOSTS: 'eternal-backend-henna.vercel.app' },
+  env: { ...process.env, VERCEL: '1', UI_ORIGIN: 'https://replace_with_your_ui_vercel_domain.vercel.app', DASHBOARD_ORIGIN: 'http://localhost:3001', GOOGLE_REDIRECT_URI: 'https://replace_with_your_ui_vercel_domain.vercel.app/auth/google/callback', ALLOWED_HOSTS: 'eternal-backend-henna.vercel.app' },
   encoding: 'utf8',
 });
-ok('env resolves Vercel UI_ORIGIN & DASHBOARD_ORIGIN fallbacks cleanly when VERCEL=1',
-  vercelDashCfg.status === 0 && /https:\/\/eternal-ui\.vercel\.app/.test(vercelDashCfg.stdout) && /https:\/\/eternal-dashboard\.vercel\.app/.test(vercelDashCfg.stdout));
+ok('env resolves Vercel UI_ORIGIN, DASHBOARD_ORIGIN & OAuth redirectUri fallbacks cleanly when VERCEL=1',
+  vercelDashCfg.status === 0 && /https:\/\/eternal-ui\.vercel\.app/.test(vercelDashCfg.stdout) && /https:\/\/eternal-dashboard\.vercel\.app/.test(vercelDashCfg.stdout) && /https:\/\/eternal-ui\.vercel\.app\/auth\/google\/callback/.test(vercelDashCfg.stdout));
 const catalogCacheSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'cache', 'catalogCache.js'), 'utf8');
 ok('catalogCache exposes heroEditorial women outfits and clean side-profile shoe ordering',
   /HERO_EDITORIAL_HASHES/.test(catalogCacheSrc) && /heroEditorial/.test(catalogCacheSrc) && /sortWeight/.test(catalogCacheSrc));
