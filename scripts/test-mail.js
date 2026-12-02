@@ -27,8 +27,9 @@ async function sendAndLog({ to, subject, html, kind }) {
 }
 
 (async () => {
-  const to = (process.argv[2] || 'eternalhouse66@gmail.com').trim();
-  const nameArg = (process.argv[3] || '').trim();
+  const posArgs = process.argv.slice(2).filter((a) => !a.startsWith('--'));
+  const to = (posArgs[0] || 'eternalhouse66@gmail.com').trim();
+  const nameArg = (posArgs[1] || '').trim();
   console.log('[test-mail] Host:', cfg.mail.smtp.host, 'Port:', cfg.mail.smtp.port, 'User:', cfg.mail.smtp.user, 'From:', cfg.mail.from);
   const v = await mail.verifySmtp();
   if (!v.ok) {
@@ -47,7 +48,10 @@ async function sendAndLog({ to, subject, html, kind }) {
 
   const onlyOtp = process.argv.includes('--otp');
   const onlyDispatch = process.argv.includes('--dispatch');
-  if (!onlyOtp && !onlyDispatch) {
+  const onlyDpdp = process.argv.includes('--dpdp');
+  const onlyAttempt = process.argv.includes('--attempt');
+  const targeted = onlyOtp || onlyDispatch || onlyDpdp || onlyAttempt;
+  if (!targeted) {
     const welcomeHtml = mail.templates.welcome(userRow, { storeUrl: cfg.uiOrigin });
     const first = (userRow.name && !userRow.name.includes('@')) ? userRow.name.split(/\s+/)[0] : '';
     await sendAndLog({
@@ -94,7 +98,7 @@ async function sendAndLog({ to, subject, html, kind }) {
   const trk = tracking.build(sampleOrder);
   const earnedCoupon = { code: 'EH9K4M2P', discount_rs: 45, discount_pct: 12 };
 
-  if (!onlyOtp && !onlyDispatch) {
+  if (!targeted) {
     const orderHtml = mail.templates.orderReceipt(sampleOrder, items, earnedCoupon, {
       user: userRow,
       tracking: trk,
@@ -109,7 +113,7 @@ async function sendAndLog({ to, subject, html, kind }) {
     });
   }
 
-  if (!onlyOtp) {
+  if (!targeted || onlyDispatch) {
     const dispatchHtml = mail.templates.orderDispatchConfirm({
       user: userRow,
       order: sampleOrder,
@@ -138,7 +142,36 @@ async function sendAndLog({ to, subject, html, kind }) {
     });
   }
 
-  if (!onlyDispatch) {
+  if (!targeted || onlyAttempt) {
+    const attemptHtml = mail.templates.deliveryAttempt({
+      user: userRow,
+      order: sampleOrder,
+      tracking: trk,
+      attemptNo: 1,
+      storeUrl: cfg.uiOrigin,
+    });
+    await sendAndLog({
+      to,
+      subject: `Delhivery Reattempt 1/4: Order ${sampleOrder.order_no} (${trk.shipmentId})`,
+      html: attemptHtml,
+      kind: 'delivery_attempt',
+    });
+  }
+
+  if (!targeted || onlyDpdp) {
+    const dpdpHtml = mail.templates.privacyNoticeTest({
+      user: userRow,
+      storeUrl: cfg.uiOrigin,
+    });
+    await sendAndLog({
+      to,
+      subject: 'DPDP Act, 2023 Privacy Notice & Grievance Mailbox Verification — EternalHouse',
+      html: dpdpHtml,
+      kind: 'privacy_rights',
+    });
+  }
+
+  if (!targeted || onlyOtp) {
     const testOtp = String(Math.floor(100000 + Math.random() * 900000));
     const otpHtml = mail.templates.passwordOtp({
       user: userRow,

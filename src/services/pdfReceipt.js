@@ -117,6 +117,10 @@ function build({ order, items = [], user = {}, earnedCoupon = null }) {
   text(72, y, `${ship.name || user.name || 'Customer'}  (${user.email || ''})`, { size: 9.5, r: 0.25, g: 0.25, b: 0.27 });
   y -= 14;
   text(72, y, `${ship.line1 || ''}, ${ship.city || ''}, ${ship.state || ''} ${ship.pin || ''}  |  Tel: ${ship.phone || ''}`, { size: 9, r: 0.35, g: 0.35, b: 0.38 });
+  if (ship.gstin) {
+    y -= 14;
+    text(72, y, `Buyer GSTIN (Tax Invoice): ${String(ship.gstin).toUpperCase()}`, { size: 9, bold: true, r: 0.18, g: 0.18, b: 0.20 });
+  }
   if (earnedCoupon && earnedCoupon.code) {
     y -= 18;
     text(72, y, `Savana Reward Coupon Earned: ${earnedCoupon.code} (Save ${fmtRs(earnedCoupon.discount_rs)} / ${earnedCoupon.discount_pct}% off)`, { size: 9.5, bold: true, r: 0.08, g: 0.50, b: 0.24 });

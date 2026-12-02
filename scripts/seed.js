@@ -103,11 +103,12 @@ async function main() {
     const stock = 8 + ((n * 7) % 24);
     const yr = isNewCsv ? (parseInt(String(r.last_updated || '2026').slice(0, 4), 10) || 2026) : (parseInt(r.year, 10) || 2026);
 
+    const mappedInr = priceOf(usd);
     prepared.push({
       record_id: rid, slug, name: cleanName, brand: r.brand, category: r.category,
       subcategory: isNewCsv ? r.platform : (r.subcategory || ''),
       gender: isNewCsv ? inferGender(r) : (r.gender || 'Unisex'),
-      price_usd: usd, price_inr: priceOf(usd), stock, section,
+      price_usd: +(mappedInr / 92.5).toFixed(2), price_inr: mappedInr, stock, section,
       demand_signal: demandSignal, evidence_type: badge,
       source: isNewCsv ? r.platform : (r.source || ''),
       source_link: isNewCsv ? r.link : (r.link || ''),

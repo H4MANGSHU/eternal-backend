@@ -162,7 +162,10 @@ function validate(b, partial) {
   out.category = CATS.includes(b.category) ? b.category : 'Dress';
   out.subcategory = t(b.subcategory, 60);
   out.gender = GENDERS.includes(b.gender) ? b.gender : 'Women';
-  const price = Number(b.price_inr); if (!Number.isInteger(price) || price < 1 || price > 1000000) return err('Price must be a whole number of rupees (1 – 1,000,000)');
+  const price = Number(b.price_inr);
+  if (!Number.isInteger(price) || price < 49 || price > 499 || (price % 100 !== 49 && price % 100 !== 99)) {
+    return err('Price must be between ₹49 and ₹499 and end in 49 or 99 (e.g. 199, 249, 299, 449, 499)');
+  }
   out.price_inr = price;
   const stock = Number(b.stock === '' || b.stock === undefined ? 0 : b.stock); if (!Number.isInteger(stock) || stock < 0 || stock > 1e6) return err('Stock must be a whole number, 0 or more');
   out.stock = stock;

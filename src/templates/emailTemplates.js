@@ -252,7 +252,7 @@ function orderReceiptHtml(order = {}, items = [], couponOrNote = null, opts = {}
       '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background:#faf8f4;border:1px solid #e7e1d6;border-radius:10px;margin:0 0 18px 0">' +
         '<tr><td style="padding:14px 18px;font-size:13px;line-height:1.6;color:#44403c">' +
           '<p style="margin:0 0 4px 0;font-size:11px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:#8c6d2f">Shipping Address</p>' +
-          `<b>${esc(ship.name || customerName)}</b><br>${esc(shipLine)}${ship.phone ? `<br>Phone: ${esc(ship.phone)}` : ''}` +
+          `<b>${esc(ship.name || customerName)}</b><br>${esc(shipLine)}${ship.phone ? `<br>Phone: ${esc(ship.phone)}` : ''}${ship.gstin ? `<br>Invoice GSTIN: <b>${esc(ship.gstin)}</b>` : ''}` +
         '</td></tr>' +
       '</table>'
     ) : '') +
@@ -511,8 +511,8 @@ function outForDeliveryHtml({ user = {}, order = {}, tracking = null, storeUrl }
     '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background:#faf8f4;border:1px solid #e7e1d6;border-radius:10px;margin:0 0 20px 0">' +
       '<tr><td style="padding:14px 18px;font-size:13px;line-height:1.65;color:#44403c">' +
         '<p style="margin:0 0 6px 0;font-size:11px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:#8c6d2f">Delivery Handover Guide</p>' +
-        '• Please keep your registered phone reachable for the delivery executive.<br>' +
-        '• Up to <b>3 delivery attempts</b> are made before a parcel returns to our Mumbai facility (RTO).<br>' +
+        '• Please keep your registered phone reachable for the Delhivery executive.<br>' +
+        '• If you miss the call, Delhivery sends daily reattempt alerts (9 AM–2 PM) up to <b>Day 4</b> before marking Failed to Deliver / RTO.<br>' +
         '• Prepaid RTO returns are refunded minus <b>₹99</b> return freight charges.' +
       '</td></tr>' +
     '</table>' +
@@ -521,7 +521,88 @@ function outForDeliveryHtml({ user = {}, order = {}, tracking = null, storeUrl }
   return shell({
     eyebrow: `OUT FOR DELIVERY · ${order.order_no || ''}`,
     headline: `On the way to you, ${first}`,
-    preheader: `Order ${order.order_no || ''} is now out for delivery via ${trk ? trk.partner : 'our courier'}. Track live status inside.`,
+    preheader: `Order ${order.order_no || ''} is now out for delivery via ${trk ? trk.partner : 'Delhivery'}. Track live status inside.`,
+    bodyHtml,
+    storeUrl: safeStore,
+  });
+}
+
+/**
+ * Delhivery Delivery Reattempt Email (Days 1–4 after Out for Delivery, sent between 9 AM and 2 PM IST).
+ */
+function deliveryAttemptHtml({ user = {}, order = {}, tracking = null, attemptNo = 1, storeUrl } = {}) {
+  const safeStore = defaultStoreUrl({ storeUrl });
+  const ship = order.ship_to || {};
+  const customerName = resolveName(user.name || ship.name, user.email);
+  const trk = tracking || (order.order_no ? trackingSvc.build(order) : null);
+  const orderLink = `${safeStore}/orders/${encodeURIComponent(order.order_no || '')}`;
+  const attempt = Math.max(1, Math.min(4, Number(attemptNo) || 1));
+
+  const exactMsg =
+    `Hi ${customerName}, Delhivery tried today and couldn't reach you. Reattempt is scheduled for tomorrow, 11–2. ` +
+    `Please keep the phone on. If tomorrow doesn't suit, tell me a window and I'll have them hold it.`;
+
+  const bodyHtml =
+    '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background-color:#fffbeb;border:1px solid #fde68a;border-radius:12px;margin:0 0 18px 0">' +
+      '<tr><td style="padding:18px 20px">' +
+        `<p style="margin:0 0 8px 0;font-size:10.5px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:#92400e">Delhivery Delivery Attempt ${attempt} of 4</p>` +
+        `<p style="margin:0;font-size:14.5px;line-height:1.7;color:#1c1917">${esc(exactMsg)}</p>` +
+      '</td></tr>' +
+    '</table>' +
+    '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background-color:#141311;color:#ffffff;border-radius:10px;margin:0 0 18px 0">' +
+      '<tr><td style="padding:16px 20px">' +
+        '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="font-size:12.5px;line-height:1.8;color:#e7e5e4">' +
+          `<tr><td style="color:#a8a29e;width:44%">Order Number</td><td align="right" style="font-weight:700;color:#ffffff">${esc(order.order_no || '')}</td></tr>` +
+          (trk ? `<tr><td style="color:#a8a29e">AWB / Track ID</td><td align="right" style="font-weight:700;color:#ffffff">${esc(trk.shipmentId)}</td></tr>` : '') +
+          '<tr><td style="color:#a8a29e">Track Status</td><td align="right" style="font-weight:700;color:#fde68a">Attempt to Delivery</td></tr>' +
+          '<tr><td style="color:#a8a29e">Reattempt Slot</td><td align="right" style="color:#ffffff">Tomorrow, 11:00 AM – 2:00 PM</td></tr>' +
+        '</table>' +
+      '</td></tr>' +
+    '</table>' +
+    `<p style="margin:0 0 16px 0;font-size:12.5px;line-height:1.65;color:#57534e">${attempt >= 4 ? '<b>Final Notice:</b> This completes Day 4 of Delhivery reattempts. If unreached, the parcel will be marked <i>Failed to Deliver (User did not pick up the phone)</i> and returned to Mumbai (RTO).' : 'Daily Delhivery reattempt reminders run up to Day 4 (9 AM–2 PM). Reply with your preferred window or update your reachable phone.'}</p>` +
+    `<p style="margin:4px 0 18px 0"><a href="${esc(orderLink)}" style="display:inline-block;padding:12px 24px;background:#111111;color:#ffffff;text-decoration:none;border-radius:8px;font-size:13px;font-weight:600">Track Order &amp; Reschedule →</a></p>`;
+
+  return shell({
+    eyebrow: `DELHIVERY REATTEMPT · ATTEMPT ${attempt}/4`,
+    headline: `Delhivery couldn't reach you today`,
+    preheader: `Hi ${customerName}, Delhivery tried today and couldn't reach you. Reattempt is scheduled for tomorrow, 11–2.`,
+    bodyHtml,
+    storeUrl: safeStore,
+  });
+}
+
+/**
+ * DPDP Act, 2023 Privacy Policy & Data Rights Desk Confirmation Email (for live mailbox testing at eternalhouse66@gmail.com).
+ */
+function privacyNoticeTestHtml({ user = {}, storeUrl } = {}) {
+  const safeStore = defaultStoreUrl({ storeUrl });
+  const recipient = user.email || 'eternalhouse66@gmail.com';
+  const policiesUrl = `${safeStore}/policies`;
+  const rows = [
+    ['Collected', 'Name, email, shipping address, order history. Optional: GSTIN for invoices.'],
+    ['Purpose', 'Fulfilling orders, delivery, support, refunds, and (with consent) offers on email.'],
+    ['Shared with', 'Payment gateway, courier, and our invoicing tool only to the extent needed to fulfil the order.'],
+    ['Retention', '3 years for order records, as required for tax and disputes. Marketing consent can be withdrawn any time.'],
+    ['Privacy Pledge', 'Never sold. No third-party ad trackers beyond the Meta pixel.'],
+    ['Your Rights', 'Access, correction, erasure, consent withdrawal. Write to eternalhouse66@gmail.com.'],
+    ['Cookies', 'Cart and session only, plus the Meta pixel.'],
+    ['Children', 'Not directed at under-18s; orders by guardians.'],
+  ].map(([k, v]) =>
+    `<tr><td valign="top" style="padding:9px 10px 9px 0;border-bottom:1px solid #eeeae2;font-weight:700;color:#111111;width:30%;font-size:12.5px">${esc(k)}</td>` +
+    `<td valign="top" style="padding:9px 0;border-bottom:1px solid #eeeae2;color:#44403c;font-size:12.5px;line-height:1.6">${esc(v)}</td></tr>`
+  ).join('');
+
+  const bodyHtml =
+    `<p style="margin:0 0 14px 0;font-size:14.5px;line-height:1.65;color:#2c2a27">This is a verified live test from the <b>EternalHouse Privacy &amp; DPDP Act, 2023 Compliance Desk</b> confirming that <b>${esc(recipient)}</b> receives privacy rights requests (access, correction, erasure, and consent withdrawal).</p>` +
+    '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background:#faf8f4;border:1px solid #e7e1d6;border-radius:10px;margin:0 0 18px 0">' +
+      `<tr><td style="padding:14px 18px"><table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0">${rows}</table></td></tr>` +
+    '</table>' +
+    `<p style="margin:4px 0 18px 0"><a href="${esc(policiesUrl)}" style="display:inline-block;padding:12px 24px;background:#111111;color:#ffffff;text-decoration:none;border-radius:8px;font-size:13px;font-weight:600">View Published Privacy Policy →</a></p>`;
+
+  return shell({
+    eyebrow: 'PRIVACY POLICY · DPDP ACT, 2023',
+    headline: 'DPDP Act, 2023 Privacy Notice & Mailbox Test',
+    preheader: 'Verified test confirming DPDP Act, 2023 privacy notices & grievance contact eternalhouse66@gmail.com.',
     bodyHtml,
     storeUrl: safeStore,
   });
@@ -529,5 +610,5 @@ function outForDeliveryHtml({ user = {}, order = {}, tracking = null, storeUrl }
 
 module.exports = {
   welcomeHtml, orderReceiptHtml, orderStatusHtml, alertHtml, passwordOtpHtml,
-  orderDispatchConfirmHtml, outForDeliveryHtml,
+  orderDispatchConfirmHtml, outForDeliveryHtml, deliveryAttemptHtml, privacyNoticeTestHtml,
 };

@@ -15,10 +15,11 @@ const ok = (name, cond, extra) => {
 };
 
 const tracking = require('../src/services/tracking');
-const { welcomeHtml, orderReceiptHtml, orderStatusHtml, alertHtml, passwordOtpHtml, orderDispatchConfirmHtml, outForDeliveryHtml } = require('../src/templates/emailTemplates');
+const { welcomeHtml, orderReceiptHtml, orderStatusHtml, alertHtml, passwordOtpHtml, orderDispatchConfirmHtml, outForDeliveryHtml, deliveryAttemptHtml, privacyNoticeTestHtml } = require('../src/templates/emailTemplates');
 const cart = require('../src/services/cart');
 const geoapify = require('../src/services/geoapify');
 const pdfReceipt = require('../src/services/pdfReceipt');
+const pricing = require('./pricing');
 
 // 1. Dynamic HTML Welcome Email
 const wHtml = welcomeHtml(
@@ -109,6 +110,25 @@ const ofdHtml = outForDeliveryHtml({ user: { name: 'Himangshu Goswami', email: '
 const expDateStr = new Date(trk.expectedDelivery).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' });
 ok('out-for-delivery email is complete HTML without mentioning an exact delivery date',
   /^<!DOCTYPE html>/i.test(ofdHtml) && ofdHtml.includes(trk.shipmentId) && /Out for Delivery/i.test(ofdHtml) && !ofdHtml.includes(expDateStr) && !ofdHtml.includes(trk.expectedDelivery.slice(0, 10)));
+const ofdMs = new Date(trk.outForDeliveryDate).getTime();
+const day1Trk = tracking.build(sampleOrder, ofdMs + 1 * 864e5 + 3600000);
+const day4Trk = tracking.build(sampleOrder, ofdMs + 4 * 864e5 + 3600000);
+ok('tracking transitions to Attempt to Delivery after Day 1 and Failed to Deliver after Day 4 when undelivered',
+  day1Trk.attemptState === 'reattempt' && day1Trk.stages[4].label === 'Attempt to Delivery' && !day1Trk.delivered
+  && day4Trk.failed === true && day4Trk.stages[5].label === 'Failed to Deliver' && /did not pick up the phone/i.test(day4Trk.failReason));
+const sched = tracking.reattemptSchedule(sampleOrder);
+const allIstWindow = sched.length === 4 && sched.every((s) => {
+  const istMin = ((s.sendAt.getUTCHours() * 60 + s.sendAt.getUTCMinutes() + 330) % 1440);
+  return istMin >= 9 * 60 && istMin < 14 * 60;
+});
+ok('Delhivery reattempt schedule produces 4 daily emails strictly in 9 AM–2 PM IST and stops', allIstWindow);
+const attHtml = deliveryAttemptHtml({ user: { name: 'Himangshu Goswami', email: 'himangshugoswami112@gmail.com' }, order: sampleOrder, tracking: trk, attemptNo: 1, storeUrl: 'https://store.eternalhouse.example' });
+ok('delivery attempt email includes exact Delhivery copy', /Delhivery tried today and couldn&#39;t reach you/.test(attHtml) && /tomorrow, 11–2/.test(attHtml));
+const dpdpHtml = privacyNoticeTestHtml({ user: { email: 'eternalhouse66@gmail.com' }, storeUrl: 'https://store.eternalhouse.example' });
+ok('DPDP Act 2023 privacy email lists GSTIN optional, 3 years retention & eternalhouse66@gmail.com', /DPDP Act, 2023/.test(dpdpHtml) && /eternalhouse66@gmail\.com/.test(dpdpHtml) && /3 years/.test(dpdpHtml));
+const priceMap = pricing.makeMapper([5, 10, 50, 200, 1000]);
+const mappedPrices = [5, 10, 50, 200, 1000].map(priceMap);
+ok('all mapped catalog prices are <= 499 and strictly end in 49 or 99', mappedPrices.every((p) => p <= 499 && (p % 100 === 49 || p % 100 === 99)));
 ok('geoapify rejects obviously unserviceable PIN formats while accepting real PINs',
   geoapify.isPinFormatServiceable('400078') === true && geoapify.isPinFormatServiceable('781001') === true && geoapify.isPinFormatServiceable('000000') === false && geoapify.isPinFormatServiceable('999999') === false);
 

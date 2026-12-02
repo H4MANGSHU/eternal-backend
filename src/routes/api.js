@@ -144,7 +144,11 @@ router.post('/checkout', needUser, async (req, res, next) => {
   try {
     const b = req.body || {};
     const clean = (v, n) => String(v || '').trim().replace(/\s+/g, ' ').slice(0, n);
-    const ship = { name: clean(b.name, 80), phone: clean(b.phone, 18), line1: clean(b.line1, 160), city: clean(b.city, 60), state: clean(b.state, 60), pin: clean(b.pin, 10) };
+    const gstin = clean(b.gstin, 20).replace(/\s+/g, '').toUpperCase();
+    if (gstin && !/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/.test(gstin)) {
+      return res.status(400).json({ error: 'Enter a valid 15-character GSTIN (e.g. 24CYDPH8967Q3ZH) or leave it blank.', field: 'gstin' });
+    }
+    const ship = { name: clean(b.name, 80), phone: clean(b.phone, 18), line1: clean(b.line1, 160), city: clean(b.city, 60), state: clean(b.state, 60), pin: clean(b.pin, 10), ...(gstin ? { gstin } : {}) };
     const phoneDigits = ship.phone.replace(/\D/g, '');
     if (ship.name.length < 2 || !/^[a-zA-Z\u00C0-\u024F\u0900-\u097F.'\- ]{2,80}$/.test(ship.name)) {
       return res.status(400).json({ error: 'Enter a valid full recipient name (letters only).' });
@@ -279,9 +283,11 @@ router.post('/admin/products/:id', needAdmin, async (req, res, next) => {
     const id = int(req.params.id, 0, 1, 1e9);
     const b = req.body;
     const whole = (v, min, max) => { const n = Number(v); return v !== '' && v !== null && Number.isInteger(n) && n >= min && n <= max ? n : NaN; };
-    const price = b.price_inr === undefined ? null : whole(b.price_inr, 1, 1000000);
+    const price = b.price_inr === undefined ? null : whole(b.price_inr, 49, 499);
     const stock = b.stock === undefined ? null : whole(b.stock, 0, 1e6);
-    if (Number.isNaN(price)) return res.status(400).json({ error: 'Price must be a whole number of rupees (1 – 1,000,000)' });
+    if (Number.isNaN(price) || (price !== null && price % 100 !== 49 && price % 100 !== 99)) {
+      return res.status(400).json({ error: 'Price must be ₹49–₹499 and end in 49 or 99 (e.g. 249, 299, 449, 499)' });
+    }
     if (Number.isNaN(stock)) return res.status(400).json({ error: 'Stock must be a whole number, 0 or more' });
     const active = b.active === undefined ? null : b.active === true || b.active === 'true';
     const { rows } = await query(

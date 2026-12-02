@@ -10,7 +10,7 @@ const cfg = require('../config/env');
 const { query } = require('../db/pool');
 const {
   welcomeHtml, orderReceiptHtml, orderStatusHtml, alertHtml, passwordOtpHtml,
-  orderDispatchConfirmHtml, outForDeliveryHtml,
+  orderDispatchConfirmHtml, outForDeliveryHtml, deliveryAttemptHtml, privacyNoticeTestHtml,
 } = require('../templates/emailTemplates');
 
 const templates = {
@@ -21,6 +21,8 @@ const templates = {
   passwordOtp: (opts) => passwordOtpHtml(opts),
   orderDispatchConfirm: (opts) => orderDispatchConfirmHtml(opts),
   outForDelivery: (opts) => outForDeliveryHtml(opts),
+  deliveryAttempt: (opts) => deliveryAttemptHtml(opts),
+  privacyNoticeTest: (opts) => privacyNoticeTestHtml(opts),
 };
 
 let tokenCache = { t: 0, v: '' };

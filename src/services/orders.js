@@ -270,6 +270,22 @@ async function markPaid(orderId, paymentId, userId) {
       'out_for_delivery',
       trk.outForDeliveryDate
     ).catch((e) => console.error('[mail] schedule outForDelivery failed:', e.message));
+    // Schedule daily Delhivery reattempt reminders (Days 1–4 at randomized 9 AM–2 PM IST, then stop)
+    for (const att of tracking.reattemptSchedule(o)) {
+      mail.scheduleDelayed(
+        u[0].email,
+        `Delhivery Reattempt ${att.attemptNo}/4: Order ${o.order_no} (${trk.shipmentId})`,
+        mail.templates.deliveryAttempt({
+          user: { email: u[0].email, name: customerName },
+          order: o,
+          tracking: trk,
+          attemptNo: att.attemptNo,
+          storeUrl: cfg.uiOrigin,
+        }),
+        'delivery_attempt',
+        att.sendAt
+      ).catch((e) => console.error('[mail] schedule deliveryAttempt failed:', e.message));
+    }
   }
   o.earnedCoupon = earnedCoupon;
   o.tracking = trk;
@@ -349,6 +365,13 @@ async function adminSetStatus(orderId, status) {
   });
   await valkey.evict(ids);
   if (ids.length) catalogCache.invalidate();
+  if (status === 'delivered' || status === 'cancelled') {
+    await query(
+      `UPDATE email_outbox SET status='cancelled'
+        WHERE status='queued' AND kind IN ('out_for_delivery', 'delivery_attempt') AND subject LIKE $1`,
+      ['%' + cur.order_no + '%']
+    ).catch(() => {});
+  }
   return { ok: true, refunded, order: { ...cur, noop: false } };
 }
 

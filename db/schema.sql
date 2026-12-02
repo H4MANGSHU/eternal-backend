@@ -32,7 +32,7 @@ CREATE TABLE IF NOT EXISTS products (
   subcategory   text NOT NULL DEFAULT '',
   gender        text NOT NULL DEFAULT 'Unisex',
   price_usd     numeric(10,2) NOT NULL CHECK (price_usd >= 0),
-  price_inr     integer NOT NULL CHECK (price_inr BETWEEN 199 AND 499),
+  price_inr     integer NOT NULL CHECK (price_inr BETWEEN 49 AND 499 AND (price_inr % 100 IN (49, 99))),
   stock         integer NOT NULL DEFAULT 0 CHECK (stock >= 0),
   section       text NOT NULL DEFAULT '',
   demand_signal text NOT NULL DEFAULT '',
