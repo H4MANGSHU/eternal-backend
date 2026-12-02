@@ -196,8 +196,11 @@ CREATE TABLE IF NOT EXISTS wishlist_items (
 );
 CREATE INDEX IF NOT EXISTS wishlist_owner_idx ON wishlist_items (owner_key, created_at DESC);
 
--- Password login & 6-digit email OTP reset for signed-up users
+-- Password login, manual user signup (username/phone) & 6-digit email OTP reset for signed-up users
 ALTER TABLE users ADD COLUMN IF NOT EXISTS password_hash text;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS username text;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS phone text;
+CREATE UNIQUE INDEX IF NOT EXISTS users_username_lower_idx ON users (lower(username)) WHERE username IS NOT NULL AND username <> '';
 
 CREATE TABLE IF NOT EXISTS password_otps (
   id         bigserial PRIMARY KEY,

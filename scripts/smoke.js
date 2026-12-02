@@ -108,22 +108,27 @@ ok('order dispatch confirmation email includes AWB, Mumbai GSTIN/CIN & policies'
   /^<!DOCTYPE html>/i.test(dspHtml) && dspHtml.includes(trk.shipmentId) && /24CYDPH8967Q3ZH/.test(dspHtml) && /U52100MH2019PTC123456/.test(dspHtml) && /402, Sunrise Industrial Estate/.test(dspHtml));
 const ofdHtml = outForDeliveryHtml({ user: { name: 'Himangshu Goswami', email: 'himangshugoswami112@gmail.com' }, order: sampleOrder, tracking: trk, storeUrl: 'https://store.eternalhouse.example' });
 const expDateStr = new Date(trk.expectedDelivery).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' });
-ok('out-for-delivery email is complete HTML without mentioning an exact delivery date',
-  /^<!DOCTYPE html>/i.test(ofdHtml) && ofdHtml.includes(trk.shipmentId) && /Out for Delivery/i.test(ofdHtml) && !ofdHtml.includes(expDateStr) && !ofdHtml.includes(trk.expectedDelivery.slice(0, 10)));
+ok('out-for-delivery email shows expected time (before 7–8 PM, non-exact), no reschedule & no exact date',
+  /^<!DOCTYPE html>/i.test(ofdHtml) && ofdHtml.includes(trk.shipmentId) && /Out for Delivery/i.test(ofdHtml)
+  && /Expected Delivery Time/.test(ofdHtml) && /Before 7–8 PM/.test(ofdHtml) && /not an exact/i.test(ofdHtml)
+  && /cannot manually reschedule/i.test(ofdHtml) && !ofdHtml.includes(expDateStr) && !ofdHtml.includes(trk.expectedDelivery.slice(0, 10)));
 const ofdMs = new Date(trk.outForDeliveryDate).getTime();
 const day1Trk = tracking.build(sampleOrder, ofdMs + 1 * 864e5 + 3600000);
 const day4Trk = tracking.build(sampleOrder, ofdMs + 4 * 864e5 + 3600000);
 ok('tracking transitions to Attempt to Delivery after Day 1 and Failed to Deliver after Day 4 when undelivered',
   day1Trk.attemptState === 'reattempt' && day1Trk.stages[4].label === 'Attempt to Delivery' && !day1Trk.delivered
+  && day1Trk.canReschedule === false && /Before 7–8 PM/.test(day1Trk.nextAttemptTime)
   && day4Trk.failed === true && day4Trk.stages[5].label === 'Failed to Deliver' && /did not pick up the phone/i.test(day4Trk.failReason));
 const sched = tracking.reattemptSchedule(sampleOrder);
 const allIstWindow = sched.length === 4 && sched.every((s) => {
   const istMin = ((s.sendAt.getUTCHours() * 60 + s.sendAt.getUTCMinutes() + 330) % 1440);
-  return istMin >= 9 * 60 && istMin < 14 * 60;
+  const slotMin = ((s.nextAttemptAt.getUTCHours() * 60 + s.nextAttemptAt.getUTCMinutes() + 330) % 1440);
+  return istMin >= 9 * 60 && istMin < 14 * 60 && slotMin >= 10 * 60 && slotMin < 19 * 60;
 });
-ok('Delhivery reattempt schedule produces 4 daily emails strictly in 9 AM–2 PM IST and stops', allIstWindow);
+ok('Delhivery reattempt schedule produces 4 daily emails (9 AM–2 PM send) with next-day slots strictly before 7–8 PM IST', allIstWindow);
 const attHtml = deliveryAttemptHtml({ user: { name: 'Himangshu Goswami', email: 'himangshugoswami112@gmail.com' }, order: sampleOrder, tracking: trk, attemptNo: 1, storeUrl: 'https://store.eternalhouse.example' });
-ok('delivery attempt email includes exact Delhivery copy', /Delhivery tried today and couldn&#39;t reach you/.test(attHtml) && /tomorrow, 11–2/.test(attHtml));
+ok('delivery attempt email forbids manual reschedule, auto-schedules before 7–8 PM & notes time is not exact',
+  /cannot be manually rescheduled/i.test(attHtml) && /before 7–8 PM/i.test(attHtml) && /not an exact time/i.test(attHtml) && !/Reschedule →/.test(attHtml));
 const dpdpHtml = privacyNoticeTestHtml({ user: { email: 'eternalhouse66@gmail.com' }, storeUrl: 'https://store.eternalhouse.example' });
 ok('DPDP Act 2023 privacy email lists GSTIN optional, 3 years retention & eternalhouse66@gmail.com', /DPDP Act, 2023/.test(dpdpHtml) && /eternalhouse66@gmail\.com/.test(dpdpHtml) && /3 years/.test(dpdpHtml));
 const priceMap = pricing.makeMapper([5, 10, 50, 200, 1000]);
@@ -217,6 +222,23 @@ ok('env resolves Vercel UI_ORIGIN & DASHBOARD_ORIGIN fallbacks cleanly when VERC
 const catalogCacheSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'cache', 'catalogCache.js'), 'utf8');
 ok('catalogCache exposes heroEditorial women outfits and clean side-profile shoe ordering',
   /HERO_EDITORIAL_HASHES/.test(catalogCacheSrc) && /heroEditorial/.test(catalogCacheSrc) && /sortWeight/.test(catalogCacheSrc));
+
+// 8. Manual user signup validation, DB columns & clean Welcome HTML mail for manual + Google OAuth
+const { validateSignupInput } = require('../src/auth/googleOAuth');
+ok('validateSignupInput accepts valid username, email, phone & password',
+  !validateSignupInput({ username: 'himangshu_99', email: 'test@example.com', phone: '+91 98765 43210', password: 'Password123', confirmPassword: 'Password123' }).error);
+ok('validateSignupInput rejects short username, invalid phone, weak password & mismatch',
+  !!validateSignupInput({ username: 'ab', email: 'test@example.com', phone: '+91 98765 43210', password: 'Password123' }).error
+  && !!validateSignupInput({ username: 'validuser', email: 'test@example.com', phone: '9999999999', password: 'Password123' }).error
+  && !!validateSignupInput({ username: 'validuser', email: 'test@example.com', phone: '9876543210', password: 'passwordonly' }).error
+  && !!validateSignupInput({ username: 'validuser', email: 'test@example.com', phone: '9876543210', password: 'Password123', confirmPassword: 'Other123' }).error);
+const welcomeManual = welcomeHtml({ name: 'Riya Sen', username: 'riya_sen', phone: '+91 98765 43210', email: 'riya@example.com' }, { storeUrl: 'https://store.eternalhouse.example' });
+ok('welcome email renders user name, username, phone & clean HTML structure',
+  /^<!DOCTYPE html>/i.test(welcomeManual) && /Riya Sen/.test(welcomeManual) && /riya_sen/.test(welcomeManual) && /\+91 98765 43210/.test(welcomeManual) && /Welcome to EternalHouse, Riya/.test(welcomeManual));
+ok('schema.sql adds users.username & users.phone with unique index',
+  /ADD COLUMN IF NOT EXISTS username text/.test(schema) && /ADD COLUMN IF NOT EXISTS phone text/.test(schema) && /users_username_lower_idx/.test(schema));
+ok('googleOAuth.js wires sendWelcomeSafe on both manual signup & Google OAuth',
+  /router\.post\('\/auth\/signup'/.test(oauthSrc) && oauthSrc.split('sendWelcomeSafe(').length >= 4);
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

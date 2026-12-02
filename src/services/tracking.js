@@ -1,6 +1,7 @@
 'use strict';
 // Deterministic per-user & per-order shipment tracking.
 // Assigns a distinct out-for-delivery schedule and delivery window between 9 and 15 days per user & order,
+// shows estimated delivery time (before 7-8 PM, non-exact), disallows user rescheduling,
 // transitions to "Attempt to Delivery" after Day 1 of OFD, and "Failed to Deliver" after Day 4 if undelivered.
 const crypto = require('crypto');
 
@@ -12,6 +13,19 @@ const HUBS = [
   'Navi Mumbai Fulfilment Center',
   'Andheri East Air Dispatch Hub',
 ];
+
+function fmtIstTime(totalMins) {
+  const m = Math.max(0, Math.min(1439, Math.round(totalMins)));
+  const h24 = Math.floor(m / 60);
+  const mm = String(m % 60).padStart(2, '0');
+  const ampm = h24 >= 12 ? 'PM' : 'AM';
+  const h12 = h24 % 12 || 12;
+  return `${h12}:${mm} ${ampm} IST`;
+}
+
+function istMinutesToUtcMs(dayMidnightUtcMs, istMins) {
+  return dayMidnightUtcMs + (istMins - 330) * 60000;
+}
 
 function computeDates(order) {
   const userSeed = order.user_id || (order.ship_to && (order.ship_to.phone || order.ship_to.pin)) || '';
@@ -30,33 +44,51 @@ function computeDates(order) {
   const outForDelivery = Math.max(9, Math.min(totalDays, totalDays === 9 ? 9 : totalDays - (1 + (h[4] % 2))));
   const deliveredDay = Math.max(9, Math.min(15, Math.max(totalDays, outForDelivery)));
 
+  // Expected arrival & auto-reattempt clock times randomized strictly before 7-8 PM IST (10:00 AM - 6:59 PM IST)
+  const expectedMins = 10 * 60 + (((h[11] << 8) | h[12]) % 540);
+  const attemptMins = [1, 2, 3, 4].map((k) => 10 * 60 + (((h[(11 + k) % 32] << 8) | h[(15 + k) % 32]) % 540));
+
   const offsets = [0, packed, dispatched, transit, outForDelivery, deliveredDay];
   const dates = offsets.map((d, idx) => {
+    if (idx === 4 || idx === 5) {
+      const baseMidnight = new Date(start.getTime() + d * DAY);
+      baseMidnight.setUTCHours(0, 0, 0, 0);
+      return new Date(istMinutesToUtcMs(baseMidnight.getTime(), expectedMins));
+    }
     const extraMs = idx === 1 ? (10 + (h[1] % 11)) * 60000 : ((h[(idx + 3) % 16] % 9) * 3600000);
     return new Date(start.getTime() + d * DAY + extraMs);
   });
-  return { h, dates, totalDays, dispatched, outForDelivery, deliveredDay };
+  return { h, dates, totalDays, dispatched, outForDelivery, deliveredDay, expectedMins, attemptMins };
 }
 
 function reattemptSchedule(order, randInt) {
-  const { dates } = computeDates(order);
+  const { dates, attemptMins } = computeDates(order);
   const ofdBase = new Date(dates[4].getTime());
   ofdBase.setUTCHours(0, 0, 0, 0);
-  // Schedule 4 daily attempts (Days 1..4 after Out for Delivery) at random times within 09:00–14:00 IST (03:30–08:29 UTC), then stop
+  // Schedule 4 daily attempts (Days 1..4 after Out for Delivery); each next-day delivery slot is randomly before 7-8 PM IST
   const list = [];
   for (let attemptNo = 1; attemptNo <= 4; attemptNo++) {
     const mins = typeof randInt === 'function' ? randInt(300) : crypto.randomInt(0, 300);
     const sendAt = new Date(ofdBase.getTime() + attemptNo * DAY + (3 * 60 + 30 + Math.max(0, Math.min(299, mins))) * 60000);
-    list.push({ attemptNo, sendAt });
+    const nextDaySlotMins = typeof randInt === 'function' ? 10 * 60 + (randInt(540) % 540) : attemptMins[attemptNo - 1];
+    const nextAttemptAt = new Date(istMinutesToUtcMs(ofdBase.getTime() + (attemptNo + 1) * DAY, nextDaySlotMins));
+    list.push({
+      attemptNo,
+      sendAt,
+      nextAttemptAt,
+      expectedTime: `Around ${fmtIstTime(nextDaySlotMins)} (Before 7–8 PM)`,
+    });
   }
   return list;
 }
 
 function build(order, now = Date.now()) {
-  const { h, dates, dispatched, outForDelivery, deliveredDay } = computeDates(order);
+  const { h, dates, dispatched, outForDelivery, deliveredDay, expectedMins, attemptMins } = computeDates(order);
   const shipCity = (order.ship_to && order.ship_to.city) ? order.ship_to.city : 'Destination City';
   const shipPin = (order.ship_to && order.ship_to.pin) || shipCity;
   const originHub = HUBS[h[9] % HUBS.length];
+  const expectedDeliveryTime = `Around ${fmtIstTime(expectedMins)} (Before 7–8 PM)`;
+  const expectedTimeNote = 'Estimated delivery time only (before 7–8 PM) — not an exact delivery guarantee. Customers cannot manually reschedule delivery.';
 
   const labels = [
     'Order Confirmed',
@@ -71,7 +103,7 @@ function build(order, now = Date.now()) {
     'Security-sealed in archival garment packaging at Mumbai warehouse',
     `Dispatched Mon–Sat within 24h from ${originHub}`,
     `Reached ${shipCity} regional sortation hub`,
-    `Delhivery out for delivery near ${shipPin} (up to 4 delivery attempts)`,
+    `Delhivery out for delivery near ${shipPin} · Expected ${expectedDeliveryTime} (not an exact time)`,
     `Delivered cleanly at ${shipCity}`,
   ];
   const stageDates = dates.map((d) => d.toISOString());
@@ -83,6 +115,7 @@ function build(order, now = Date.now()) {
   let failReason = '';
   let attemptState = 'pending';
   let attemptNumber = 0;
+  let nextAttemptTime = '';
 
   if (order.status === 'delivered') {
     done = [true, true, true, true, true, true];
@@ -99,7 +132,7 @@ function build(order, now = Date.now()) {
     if (daysAfterOfd >= 4) {
       done = [true, true, true, true, true, false];
       labels[4] = 'Attempt to Delivery';
-      notes[4] = 'Delhivery completed 4 daily delivery attempts (9 AM–2 PM)';
+      notes[4] = 'Delhivery completed 4 automatic daily reattempts (before 7–8 PM)';
       labels[5] = 'Failed to Deliver';
       notes[5] = 'Reason: User did not pick up the phone';
       stageDates[5] = new Date(dates[4].getTime() + 4 * DAY).toISOString();
@@ -109,10 +142,11 @@ function build(order, now = Date.now()) {
       attemptState = 'failed';
       attemptNumber = 4;
     } else if (daysAfterOfd >= 1) {
+      nextAttemptTime = `Around ${fmtIstTime(attemptMins[daysAfterOfd - 1])} (Before 7–8 PM)`;
       labels[4] = 'Attempt to Delivery';
-      notes[4] = `Delhivery Attempt ${daysAfterOfd} of 4 — couldn't reach you by phone. Reattempt scheduled tomorrow, 11–2.`;
+      notes[4] = `Delhivery Attempt ${daysAfterOfd} of 4 — unreachable. Auto-rescheduled next day: ${nextAttemptTime} (not an exact time). Rescheduling unavailable.`;
       stageDates[4] = new Date(dates[4].getTime() + daysAfterOfd * DAY).toISOString();
-      notes[5] = 'Pending recipient availability on next Delhivery reattempt (11 AM–2 PM)';
+      notes[5] = `Next automatic reattempt ${nextAttemptTime} (estimated, not exact)`;
       headline = 'Attempt to delivery';
       attemptState = 'reattempt';
       attemptNumber = daysAfterOfd;
@@ -157,6 +191,10 @@ function build(order, now = Date.now()) {
     originHub,
     destinationCity: shipCity,
     expectedDelivery: dates[5].toISOString(),
+    expectedDeliveryTime,
+    expectedTimeNote,
+    canReschedule: false,
+    nextAttemptTime,
     headline,
     delivered,
     failed,
@@ -175,4 +213,4 @@ function build(order, now = Date.now()) {
   };
 }
 
-module.exports = { build, reattemptSchedule };
+module.exports = { build, reattemptSchedule, fmtIstTime };

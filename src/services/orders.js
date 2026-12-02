@@ -270,7 +270,7 @@ async function markPaid(orderId, paymentId, userId) {
       'out_for_delivery',
       trk.outForDeliveryDate
     ).catch((e) => console.error('[mail] schedule outForDelivery failed:', e.message));
-    // Schedule daily Delhivery reattempt reminders (Days 1–4 at randomized 9 AM–2 PM IST, then stop)
+    // Schedule automatic daily Delhivery reattempts (Days 1–4, randomly next day before 7–8 PM; user cannot manually reschedule)
     for (const att of tracking.reattemptSchedule(o)) {
       mail.scheduleDelayed(
         u[0].email,
@@ -280,6 +280,7 @@ async function markPaid(orderId, paymentId, userId) {
           order: o,
           tracking: trk,
           attemptNo: att.attemptNo,
+          expectedTime: att.expectedTime,
           storeUrl: cfg.uiOrigin,
         }),
         'delivery_attempt',

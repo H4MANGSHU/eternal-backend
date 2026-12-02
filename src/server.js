@@ -166,7 +166,7 @@ app.use(async (req, res, next) => {
     if (uid) {
       const hit = userCache.get(uid);
       if (hit && hit.exp > Date.now()) { req.user = hit.user; return next(); }
-      const { rows } = await query('SELECT id, email, name, picture, role FROM users WHERE id=$1', [uid]);
+      const { rows } = await query('SELECT id, email, name, username, phone, picture, role FROM users WHERE id=$1', [uid]);
       if (rows[0]) { req.user = rows[0]; userCache.set(uid, { user: rows[0], exp: Date.now() + USER_TTL_MS }); } else delete req.session.uid;
     }
     next();

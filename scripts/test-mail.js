@@ -50,8 +50,11 @@ async function sendAndLog({ to, subject, html, kind }) {
   const onlyDispatch = process.argv.includes('--dispatch');
   const onlyDpdp = process.argv.includes('--dpdp');
   const onlyAttempt = process.argv.includes('--attempt');
-  const targeted = onlyOtp || onlyDispatch || onlyDpdp || onlyAttempt;
-  if (!targeted) {
+  const onlyOfd = process.argv.includes('--ofd');
+  const onlyWelcome = process.argv.includes('--welcome');
+  const targeted = onlyOtp || onlyDispatch || onlyDpdp || onlyAttempt || onlyOfd || onlyWelcome;
+  if (onlyWelcome && !userRow.phone) userRow.phone = '+91 98765 43210';
+  if (!targeted || onlyWelcome) {
     const welcomeHtml = mail.templates.welcome(userRow, { storeUrl: cfg.uiOrigin });
     const first = (userRow.name && !userRow.name.includes('@')) ? userRow.name.split(/\s+/)[0] : '';
     await sendAndLog({
@@ -127,7 +130,9 @@ async function sendAndLog({ to, subject, html, kind }) {
       html: dispatchHtml,
       kind: 'order_dispatch',
     });
+  }
 
+  if (!targeted || onlyDispatch || onlyOfd) {
     const ofdHtml = mail.templates.outForDelivery({
       user: userRow,
       order: sampleOrder,

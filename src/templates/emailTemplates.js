@@ -106,33 +106,37 @@ function welcomeHtml(userOrName, opts = {}) {
   const userObj = (userOrName && typeof userOrName === 'object') ? userOrName : { name: userOrName };
   const storeUrl = defaultStoreUrl(opts);
   const email = userObj.email || opts.email || '';
-  const fullName = resolveName(userObj.name, email);
+  const username = String(userObj.username || '').trim();
+  const phone = String(userObj.phone || '').trim();
+  const fullName = resolveName(userObj.name || username, email);
   const first = firstWord(fullName);
   const joined = fmtDate(opts.joinedAt || userObj.created_at || new Date());
 
   const bodyHtml =
-    `<p style="margin:0 0 16px 0;font-size:15px;line-height:1.65;color:#2c2a27">Hi <b>${esc(fullName)}</b>,</p>` +
+    `<p style="margin:0 0 14px 0;font-size:15px;line-height:1.65;color:#2c2a27">Hi <b>${esc(fullName)}</b>,</p>` +
     '<p style="margin:0 0 20px 0;font-size:14.5px;line-height:1.65;color:#44403c">' +
-      'Welcome to <b>EternalHouse</b>. Your account has been created and is ready to explore 1,200+ curated sneakers, streetwear, outfits, eyewear, and luxury essentials.' +
+      'Welcome to <b>EternalHouse</b>. Your account is now active and ready to explore 1,200+ curated sneakers, outfits, eyewear, watches, and essentials.' +
     '</p>' +
     '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background-color:#faf8f4;border:1px solid #e7e1d6;border-radius:10px;margin:0 0 20px 0">' +
       '<tr><td style="padding:16px 18px">' +
-        '<p style="margin:0 0 10px 0;font-size:11px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:#8c6d2f">Your Account Details</p>' +
+        '<p style="margin:0 0 10px 0;font-size:11px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:#8c6d2f">Your Account Summary</p>' +
         '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="font-size:13px;line-height:1.8">' +
-          `<tr><td style="color:#6b665d;width:42%">Username / Name</td><td align="right" style="font-weight:600;color:#111111">${esc(fullName)}</td></tr>` +
+          `<tr><td style="color:#6b665d;width:42%">Name</td><td align="right" style="font-weight:600;color:#111111">${esc(fullName)}</td></tr>` +
+          (username && username !== fullName ? `<tr><td style="color:#6b665d">Username</td><td align="right" style="font-weight:600;color:#111111">${esc(username)}</td></tr>` : '') +
           (email ? `<tr><td style="color:#6b665d">Registered Email</td><td align="right" style="font-weight:600;color:#111111">${esc(email)}</td></tr>` : '') +
+          (phone ? `<tr><td style="color:#6b665d">Phone Number</td><td align="right" style="font-weight:600;color:#111111">${esc(phone)}</td></tr>` : '') +
           `<tr><td style="color:#6b665d">Member Since</td><td align="right" style="font-weight:600;color:#111111">${esc(joined)}</td></tr>` +
           `<tr><td style="color:#6b665d">Account Status</td><td align="right">${badgePill('Active Member', 'ok')}</td></tr>` +
         '</table>' +
       '</td></tr>' +
     '</table>' +
     '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="margin:0 0 22px 0">' +
-      '<tr><td style="padding:12px 14px;border-left:3px solid #c9a45c;background:#fffdf9">' +
-        '<p style="margin:0 0 6px 0;font-size:13.5px;font-weight:700;color:#111111">Unlocked Member Perks</p>' +
-        '<p style="margin:0;font-size:13px;line-height:1.6;color:#57534e">' +
+      '<tr><td style="padding:14px 16px;border-left:3px solid #c9a45c;background:#fffdf9;border-radius:0 8px 8px 0">' +
+        '<p style="margin:0 0 6px 0;font-size:13.5px;font-weight:700;color:#111111">Member Perks Unlocked</p>' +
+        '<p style="margin:0;font-size:13px;line-height:1.65;color:#57534e">' +
           '• <b>Flat ₹50 Instant Off</b> automatically applied on every shopping bag<br>' +
           '• <b>Savana Reward Coupons</b> unlocked after every order placed (up to ₹50 off)<br>' +
-          '• <b>8–14+ Day Tracked Delivery</b> with live Tracking IDs &amp; instant PDF invoices' +
+          '• <b>Flat ₹49 Pan-India Delivery</b> (Free above ₹499) · 9–15 day tracking &amp; instant GST PDF invoices' +
         '</p>' +
       '</td></tr>' +
     '</table>' +
@@ -144,7 +148,7 @@ function welcomeHtml(userOrName, opts = {}) {
   return shell({
     eyebrow: 'NEW MEMBER WELCOME',
     headline: `Welcome to EternalHouse, ${first}`,
-    preheader: `Hi ${first}, your EternalHouse account is active — flat ₹50 off awaits.`,
+    preheader: `Hi ${first}, your EternalHouse account is active — explore our collection & perks inside.`,
     bodyHtml,
     storeUrl,
   });
@@ -485,15 +489,16 @@ function outForDeliveryHtml({ user = {}, order = {}, tracking = null, storeUrl }
   const trk = tracking || (order.order_no ? trackingSvc.build(order) : null);
   const orderLink = `${safeStore}/orders/${encodeURIComponent(order.order_no || '')}`;
   const destLabel = [ship.city, ship.state, ship.pin].filter(Boolean).join(', ') || (trk ? trk.destinationCity : 'your delivery address');
+  const expTime = (trk && trk.expectedDeliveryTime) || 'Around 4:30 PM IST (Before 7–8 PM)';
 
   const bodyHtml =
-    `<p style="margin:0 0 14px 0;font-size:15px;line-height:1.65;color:#2c2a27">Great news <b>${esc(first)}</b>! Your EternalHouse parcel <b>${esc(order.order_no || '')}</b> has reached your local hub and is now <b>Out for Delivery</b> with our courier partner.</p>` +
-    '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background-color:#141311;color:#ffffff;border-radius:12px;margin:0 0 20px 0">' +
+    `<p style="margin:0 0 14px 0;font-size:15px;line-height:1.65;color:#2c2a27">Great news <b>${esc(first)}</b>! Your EternalHouse parcel <b>${esc(order.order_no || '')}</b> has reached your local hub and is now <b>Out for Delivery</b> with <b>${esc(trk ? trk.partner : 'Delhivery')}</b>.</p>` +
+    '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background-color:#141311;color:#ffffff;border-radius:12px;margin:0 0 18px 0">' +
       '<tr><td style="padding:18px 20px">' +
         '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0">' +
           '<tr>' +
             '<td>' +
-              '<p style="margin:0 0 4px 0;font-size:10px;font-weight:700;letter-spacing:.16em;text-transform:uppercase;color:#c9a45c">Out for Delivery Alert</p>' +
+              '<p style="margin:0 0 4px 0;font-size:10px;font-weight:700;letter-spacing:.16em;text-transform:uppercase;color:#c9a45c">Out for Delivery Notification</p>' +
               `<p style="margin:0;font-size:18px;font-weight:700;letter-spacing:.04em;color:#ffffff">${esc(trk ? trk.shipmentId : (order.order_no || ''))}</p>` +
             '</td>' +
             `<td align="right" valign="top">${badgePill('Out for Delivery', 'ok')}</td>` +
@@ -504,15 +509,21 @@ function outForDeliveryHtml({ user = {}, order = {}, tracking = null, storeUrl }
           (trk ? `<tr><td style="color:#a8a29e">Courier Partner</td><td align="right" style="font-weight:600;color:#ffffff">${esc(trk.partner)}</td></tr>` : '') +
           (trk ? `<tr><td style="color:#a8a29e">Forward Ref ID</td><td align="right" style="color:#ffffff">${esc(trk.forwardId)}</td></tr>` : '') +
           `<tr><td style="color:#a8a29e">Destination Area</td><td align="right" style="color:#ffffff">${esc(destLabel)}</td></tr>` +
-          '<tr><td style="color:#a8a29e">Delivery Window</td><td align="right" style="font-weight:700;color:#ecd69b">Arriving within your 9–15 day window</td></tr>' +
+          `<tr><td style="color:#a8a29e">Expected Delivery Time</td><td align="right" style="font-weight:700;color:#ecd69b">${esc(expTime)}</td></tr>` +
         '</table>' +
+      '</td></tr>' +
+    '</table>' +
+    '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background:#fffbeb;border:1px solid #fde68a;border-radius:10px;margin:0 0 16px 0">' +
+      '<tr><td style="padding:13px 16px;font-size:12.5px;line-height:1.65;color:#78350f">' +
+        `<b style="display:block;margin-bottom:3px;text-transform:uppercase;font-size:10.5px;letter-spacing:.12em;color:#92400e">Estimated Delivery Time Notice (Not an Exact Time)</b>` +
+        `Your expected delivery time (${esc(expTime)}) is an <b>approximate estimate only — not an exact delivery time</b>. Customers <b>cannot manually reschedule</b> the delivery time.` +
       '</td></tr>' +
     '</table>' +
     '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background:#faf8f4;border:1px solid #e7e1d6;border-radius:10px;margin:0 0 20px 0">' +
       '<tr><td style="padding:14px 18px;font-size:13px;line-height:1.65;color:#44403c">' +
-        '<p style="margin:0 0 6px 0;font-size:11px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:#8c6d2f">Delivery Handover Guide</p>' +
-        '• Please keep your registered phone reachable for the Delhivery executive.<br>' +
-        '• If you miss the call, Delhivery sends daily reattempt alerts (9 AM–2 PM) up to <b>Day 4</b> before marking Failed to Deliver / RTO.<br>' +
+        '<p style="margin:0 0 6px 0;font-size:11px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:#8c6d2f">Delivery &amp; Auto-Reattempt Guide</p>' +
+        '• Please keep your registered phone active so our courier executive can reach you.<br>' +
+        '• If missed, delivery is <b>automatically rescheduled randomly the next day before 7–8 PM</b> (up to Day 4) before returning to our Mumbai hub (RTO).<br>' +
         '• Prepaid RTO returns are refunded minus <b>₹99</b> return freight charges.' +
       '</td></tr>' +
     '</table>' +
@@ -520,8 +531,8 @@ function outForDeliveryHtml({ user = {}, order = {}, tracking = null, storeUrl }
 
   return shell({
     eyebrow: `OUT FOR DELIVERY · ${order.order_no || ''}`,
-    headline: `On the way to you, ${first}`,
-    preheader: `Order ${order.order_no || ''} is now out for delivery via ${trk ? trk.partner : 'Delhivery'}. Track live status inside.`,
+    headline: `Your order is out for delivery, ${first}`,
+    preheader: `Order ${order.order_no || ''} is out for delivery · Expected ${expTime} (estimate only, not an exact time).`,
     bodyHtml,
     storeUrl: safeStore,
   });
@@ -530,23 +541,25 @@ function outForDeliveryHtml({ user = {}, order = {}, tracking = null, storeUrl }
 /**
  * Delhivery Delivery Reattempt Email (Days 1–4 after Out for Delivery, sent between 9 AM and 2 PM IST).
  */
-function deliveryAttemptHtml({ user = {}, order = {}, tracking = null, attemptNo = 1, storeUrl } = {}) {
+function deliveryAttemptHtml({ user = {}, order = {}, tracking = null, attemptNo = 1, expectedTime, storeUrl } = {}) {
   const safeStore = defaultStoreUrl({ storeUrl });
   const ship = order.ship_to || {};
   const customerName = resolveName(user.name || ship.name, user.email);
   const trk = tracking || (order.order_no ? trackingSvc.build(order) : null);
   const orderLink = `${safeStore}/orders/${encodeURIComponent(order.order_no || '')}`;
   const attempt = Math.max(1, Math.min(4, Number(attemptNo) || 1));
+  const nextSlot = expectedTime || (trk && trk.nextAttemptTime) || (trk && trk.expectedDeliveryTime) || 'Around 5:15 PM IST (Before 7–8 PM)';
 
-  const exactMsg =
-    `Hi ${customerName}, Delhivery tried today and couldn't reach you. Reattempt is scheduled for tomorrow, 11–2. ` +
-    `Please keep the phone on. If tomorrow doesn't suit, tell me a window and I'll have them hold it.`;
+  const statusCopy =
+    `Hi ${customerName}, Delhivery tried delivering your order today and couldn't reach you. ` +
+    `Your next delivery attempt has been automatically scheduled for tomorrow at a random time before 7–8 PM (${nextSlot}). ` +
+    `Please keep your phone switched on and reachable.`;
 
   const bodyHtml =
     '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background-color:#fffbeb;border:1px solid #fde68a;border-radius:12px;margin:0 0 18px 0">' +
       '<tr><td style="padding:18px 20px">' +
         `<p style="margin:0 0 8px 0;font-size:10.5px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:#92400e">Delhivery Delivery Attempt ${attempt} of 4</p>` +
-        `<p style="margin:0;font-size:14.5px;line-height:1.7;color:#1c1917">${esc(exactMsg)}</p>` +
+        `<p style="margin:0;font-size:14.5px;line-height:1.7;color:#1c1917">${esc(statusCopy)}</p>` +
       '</td></tr>' +
     '</table>' +
     '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background-color:#141311;color:#ffffff;border-radius:10px;margin:0 0 18px 0">' +
@@ -555,17 +568,19 @@ function deliveryAttemptHtml({ user = {}, order = {}, tracking = null, attemptNo
           `<tr><td style="color:#a8a29e;width:44%">Order Number</td><td align="right" style="font-weight:700;color:#ffffff">${esc(order.order_no || '')}</td></tr>` +
           (trk ? `<tr><td style="color:#a8a29e">AWB / Track ID</td><td align="right" style="font-weight:700;color:#ffffff">${esc(trk.shipmentId)}</td></tr>` : '') +
           '<tr><td style="color:#a8a29e">Track Status</td><td align="right" style="font-weight:700;color:#fde68a">Attempt to Delivery</td></tr>' +
-          '<tr><td style="color:#a8a29e">Reattempt Slot</td><td align="right" style="color:#ffffff">Tomorrow, 11:00 AM – 2:00 PM</td></tr>' +
+          `<tr><td style="color:#a8a29e">Expected Delivery Time</td><td align="right" style="font-weight:700;color:#ffffff">${esc(nextSlot)}</td></tr>` +
+          '<tr><td style="color:#a8a29e">Customer Reschedule</td><td align="right" style="color:#fca5a5">Not available (Auto-scheduled)</td></tr>' +
         '</table>' +
       '</td></tr>' +
     '</table>' +
-    `<p style="margin:0 0 16px 0;font-size:12.5px;line-height:1.65;color:#57534e">${attempt >= 4 ? '<b>Final Notice:</b> This completes Day 4 of Delhivery reattempts. If unreached, the parcel will be marked <i>Failed to Deliver (User did not pick up the phone)</i> and returned to Mumbai (RTO).' : 'Daily Delhivery reattempt reminders run up to Day 4 (9 AM–2 PM). Reply with your preferred window or update your reachable phone.'}</p>` +
-    `<p style="margin:4px 0 18px 0"><a href="${esc(orderLink)}" style="display:inline-block;padding:12px 24px;background:#111111;color:#ffffff;text-decoration:none;border-radius:8px;font-size:13px;font-weight:600">Track Order &amp; Reschedule →</a></p>`;
+    `<p style="margin:0 0 12px 0;font-size:12.5px;line-height:1.65;color:#57534e"><b>Estimated time note:</b> The expected time shown above is an approximate estimate only (not an exact time). Delivery times are assigned automatically before 7–8 PM and cannot be manually rescheduled.</p>` +
+    `<p style="margin:0 0 16px 0;font-size:12.5px;line-height:1.65;color:#57534e">${attempt >= 4 ? '<b>Final Notice:</b> This completes Day 4 of Delhivery reattempts. If unreached, the parcel will be marked <i>Failed to Deliver (User did not pick up the phone)</i> and returned to Mumbai (RTO).' : 'Automatic next-day reattempt notifications continue up to Day 4 until delivered.'}</p>` +
+    `<p style="margin:4px 0 18px 0"><a href="${esc(orderLink)}" style="display:inline-block;padding:12px 24px;background:#111111;color:#ffffff;text-decoration:none;border-radius:8px;font-size:13px;font-weight:600">Track Live Order →</a></p>`;
 
   return shell({
     eyebrow: `DELHIVERY REATTEMPT · ATTEMPT ${attempt}/4`,
     headline: `Delhivery couldn't reach you today`,
-    preheader: `Hi ${customerName}, Delhivery tried today and couldn't reach you. Reattempt is scheduled for tomorrow, 11–2.`,
+    preheader: `Hi ${customerName}, Delhivery tried today — automatic next-day attempt expected ${nextSlot} (estimate only, not exact).`,
     bodyHtml,
     storeUrl: safeStore,
   });

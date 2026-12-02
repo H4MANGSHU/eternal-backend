@@ -67,15 +67,31 @@ async function upsertUser({ sub, email, name, picture, verified }) {
        picture = EXCLUDED.picture, email_verified = users.email_verified OR EXCLUDED.email_verified,
        role = CASE WHEN $6 = 'admin' THEN 'admin' ELSE users.role END,
        last_login = now()
-     RETURNING id, email, name, role, created_at, (xmax = 0) AS created`,
+     RETURNING id, email, name, username, phone, role, created_at, (xmax = 0) AS created`,
     [sub, email.toLowerCase(), name || '', picture || null, !!verified, role]);
   return rows[0];
 }
 
 function welcomeSubject(user) {
-  const n = String((user && user.name) || '').trim();
+  const n = String((user && (user.name || user.username)) || '').trim();
   const first = (n && !n.includes('@')) ? n.split(/\s+/)[0] : '';
   return first ? `Welcome to EternalHouse, ${first}` : 'Welcome to EternalHouse';
+}
+
+// Awaits SMTP send with a safe timeout so Vercel serverless functions finish sending welcome emails before exit,
+// while never failing account creation on transient mail blips.
+async function sendWelcomeSafe(user) {
+  if (!user || !user.email) return { ok: false };
+  try {
+    const html = mail.templates.welcome(user, { storeUrl: cfg.uiOrigin });
+    return await Promise.race([
+      mail.sendNow(user.email, welcomeSubject(user), html, 'registration'),
+      new Promise((resolve) => setTimeout(() => resolve({ ok: true, status: 'deferred' }), 4500)),
+    ]);
+  } catch (e) {
+    console.error('[mail] welcome send failed:', e.message);
+    return { ok: false, error: e.message };
+  }
 }
 
 async function establishSession(req, user) {
@@ -129,10 +145,11 @@ router.get('/auth/google/callback', async (req, res, next) => {
       { state: o.state, nonce: o.nonce, code_verifier: o.verifier });
     const claims = tokenSet.claims();
     if (!claims.email || !(claims.email_verified === true || claims.email_verified === 'true')) return res.redirect('/login?e=unverified');
-    const user = await upsertUser({ sub: claims.sub, email: claims.email, name: claims.name, picture: claims.picture, verified: true });
+    const displayName = String(claims.name || [claims.given_name, claims.family_name].filter(Boolean).join(' ') || '').trim();
+    const user = await upsertUser({ sub: claims.sub, email: claims.email, name: displayName, picture: claims.picture, verified: true });
     if (req.app.locals.dropUser) req.app.locals.dropUser(user.id);
     await establishSession(req, user);
-    if (user.created) mail.queue(user.email, welcomeSubject(user), mail.templates.welcome(user, { storeUrl: cfg.uiOrigin }), 'registration');
+    if (user.created) await sendWelcomeSafe(user);
     res.redirect(safeNext(o.next));
   } catch (e) {
     // FIX: the old log line only said e.message; Google's own reason (invalid_grant, redirect_uri_mismatch, invalid_client…) is what you need to fix it.
@@ -149,7 +166,7 @@ router.post('/auth/dev', async (req, res, next) => {
     const email = String(req.body.email || 'dev@eternalhouse.local').toLowerCase().slice(0, 120);
     const user = await upsertUser({ sub: null, email, name: req.body.name || 'Dev User', picture: null, verified: true });
     await establishSession(req, user);
-    if (user.created) mail.queue(user.email, welcomeSubject(user), mail.templates.welcome(user, { storeUrl: cfg.uiOrigin }), 'registration');
+    if (user.created) await sendWelcomeSafe(user);
     res.redirect(safeNext(req.body.next));
   } catch (e) { next(e); }
 });
@@ -207,16 +224,105 @@ const pwLoginLimiter = rateLimit({ windowMs: 10 * 60 * 1000, limit: 15, standard
     ? res.status(429).json({ ok: false, error: 'Too many sign-in attempts. Please wait a few minutes.' })
     : res.redirect('/login?e=locked') });
 
+function validateSignupInput(b = {}) {
+  const username = String(b.username || '').trim().replace(/\s+/g, ' ');
+  const email = String(b.email || '').trim().toLowerCase().slice(0, 120);
+  const phoneRaw = String(b.phone || '').trim().replace(/\s+/g, ' ');
+  const phoneDigits = phoneRaw.replace(/\D/g, '');
+  const pw = String(b.password || '');
+  const confirm = b.confirmPassword === undefined ? undefined : String(b.confirmPassword);
+
+  if (username.length < 3 || username.length > 30 || !/^[A-Za-z0-9][A-Za-z0-9._\- ]{1,28}[A-Za-z0-9]$/.test(username)) {
+    return { error: 'Username must be 3–30 characters using letters, numbers, dots, underscores, or hyphens.', field: 'username' };
+  }
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) {
+    return { error: 'Enter a valid email address (e.g. name@example.com).', field: 'email' };
+  }
+  if (!/^[0-9+\-() ]{10,18}$/.test(phoneRaw) || phoneDigits.length < 10 || phoneDigits.length > 15 || /^(\d)\1{6,}$/.test(phoneDigits)) {
+    return { error: 'Enter a valid phone number (10–15 digits).', field: 'phone' };
+  }
+  if (pw.length < 8 || pw.length > 200 || !/[A-Za-z]/.test(pw) || !/\d/.test(pw)) {
+    return { error: 'Password must be at least 8 characters and include both letters and numbers.', field: 'password' };
+  }
+  if (confirm !== undefined && pw !== confirm) {
+    return { error: 'Password and confirm password do not match.', field: 'confirmPassword' };
+  }
+  return { v: { username, email, phone: phoneRaw, password: pw } };
+}
+
+const signupLimiter = rateLimit({
+  windowMs: 10 * 60 * 1000,
+  limit: 12,
+  standardHeaders: true,
+  legacyHeaders: false,
+  handler: (req, res) => res.status(429).json({ ok: false, error: 'Too many signup attempts. Please wait a few minutes.' }),
+});
+
+router.post('/auth/signup', signupLimiter, async (req, res, next) => {
+  try {
+    const r = validateSignupInput(req.body || {});
+    if (r.error) return res.status(400).json({ ok: false, error: r.error, field: r.field });
+    const v = r.v;
+
+    const dup = await query(
+      'SELECT id, email, username FROM users WHERE lower(email)=$1 OR (username IS NOT NULL AND lower(username)=lower($2)) LIMIT 1',
+      [v.email, v.username]
+    );
+    if (dup.rows[0]) {
+      const emailTaken = String(dup.rows[0].email || '').toLowerCase() === v.email;
+      return res.status(409).json({
+        ok: false,
+        field: emailTaken ? 'email' : 'username',
+        error: emailTaken
+          ? 'An account with that email already exists. Sign in or reset your password below.'
+          : 'That username is already taken. Please choose another username.',
+      });
+    }
+
+    const pwHash = password.hash(v.password);
+    const role = cfg.adminEmails.includes(v.email) ? 'admin' : 'customer';
+    let user;
+    try {
+      const ins = await query(
+        `INSERT INTO users (email, name, username, phone, password_hash, email_verified, role, last_login)
+         VALUES ($1,$2,$3,$4,$5,false,$6,now())
+         RETURNING id, email, name, username, phone, role, created_at`,
+        [v.email, v.username, v.username, v.phone, pwHash, role]
+      );
+      user = ins.rows[0];
+    } catch (e) {
+      if (e.code === '23505') {
+        return res.status(409).json({ ok: false, error: 'An account with that email or username already exists.' });
+      }
+      throw e;
+    }
+
+    if (req.app.locals.dropUser) req.app.locals.dropUser(user.id);
+    await establishSession(req, user);
+    const welcome = await sendWelcomeSafe(user);
+    return res.status(201).json({
+      ok: true,
+      user: { id: user.id, email: user.email, name: user.name, username: user.username, phone: user.phone },
+      welcomeSent: !!(welcome && welcome.ok),
+      next: safeNext(req.body && req.body.next),
+      message: `Welcome to EternalHouse, ${user.name}! Your account has been created and a welcome email has been sent to ${user.email}.`,
+    });
+  } catch (e) { next(e); }
+});
+
 router.post('/auth/login', pwLoginLimiter, async (req, res, next) => {
   try {
-    const email = String((req.body && req.body.email) || '').trim().toLowerCase().slice(0, 120);
+    const ident = String((req.body && (req.body.email || req.body.username)) || '').trim().toLowerCase().slice(0, 120);
     const pw = String((req.body && req.body.password) || '').slice(0, 200);
     const wantsJson = req.is('application/json') || /application\/json/i.test(req.get('accept') || '');
     const fail = (errCode, msg) => (wantsJson
       ? res.status(401).json({ ok: false, error: msg })
       : res.redirect('/login?e=' + errCode + '&next=' + encodeURIComponent(safeNext(req.body && req.body.next))));
-    if (!email || !pw) return fail('badcreds', 'Enter both email and password.');
-    const { rows } = await query('SELECT id, email, name, picture, role, password_hash FROM users WHERE lower(email)=$1 LIMIT 1', [email]);
+    if (!ident || !pw) return fail('badcreds', 'Enter both email/username and password.');
+    const { rows } = await query(
+      'SELECT id, email, name, username, phone, picture, role, password_hash FROM users WHERE lower(email)=$1 OR lower(username)=$1 LIMIT 1',
+      [ident]
+    );
     const u = rows[0];
     if (!u || !u.password_hash || !password.verify(pw, u.password_hash)) {
       return fail('badcreds', 'Incorrect email or password (or set a password via Email OTP below).');
@@ -318,4 +424,4 @@ router.post('/auth/password-otp/reset', otpReqLimiter, async (req, res, next) =>
   } catch (e) { next(e); }
 });
 
-module.exports = { router, safeNext };
+module.exports = { router, safeNext, validateSignupInput };
